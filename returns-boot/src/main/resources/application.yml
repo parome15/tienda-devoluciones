@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: returns-service
+
+server:
+  # Se puede cambiar con la variable de entorno SERVER_PORT si el 8080 está ocupado
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
