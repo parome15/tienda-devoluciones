@@ -22,7 +22,10 @@ Un proyecto que **todavía no hace nada de negocio**, pero que ya tiene todo lo 
 - **Frase para la entrevista:** *"Uso siempre el wrapper para que el build sea reproducible: misma versión de Maven en mi máquina, en la de mis compañeros y en CI."*
 
 ### `test` frente a `verify`: Surefire frente a Failsafe
-- **Qué es:** Surefire ejecuta los `*Test` (unitarios, rápidos, sin nada externo) en la fase `test`. Failsafe ejecuta los `*IT` (integración, con Docker) en la fase `verify`. Si un IT falla, Failsafe termina la fase antes de dar el error, para poder limpiar.
+- **Qué es:** Surefire ejecuta los `*Test` (unitarios, rápidos, sin nada externo) en la fase `test`, y si uno falla, el build se para ahí. Failsafe ejecuta los `*IT` (integración, con Docker) en dos pasos:
+  1. El objetivo `integration-test` los ejecuta y **apunta** los fallos sin parar el build.
+  2. Se ejecuta la fase `post-integration-test`, que es donde se limpia (parar servidores o contenedores).
+  3. Solo entonces el objetivo `verify` hace fallar el build si hubo fallos.
 - **Por qué aquí:** podemos pasar los unitarios en segundos (`mvnw test`) y dejar los lentos para cuando toca (`mvnw verify`).
 - **Frase para la entrevista:** *"Separo unitarios e integración por nombre y por fase: `*Test` con Surefire en `test` y `*IT` con Failsafe en `verify`."*
 
@@ -39,17 +42,19 @@ Un proyecto que **todavía no hace nada de negocio**, pero que ya tiene todo lo 
 - **Frase para la entrevista:** *"Antes de fiarme de un test, lo veo fallar. Si nunca falla, no sé si prueba algo."*
 
 ### `@SpringBootApplication`, Netty y Actuator
-- **Qué es:** `@SpringBootApplication` = `@Configuration` + `@EnableAutoConfiguration` + `@ComponentScan`. Con WebFlux, el servidor es **Netty** (*event loop*, no bloqueante). Actuator expone `/actuator/health` con los grupos `liveness` y `readiness`.
+- **Qué es:** `@SpringBootApplication` = `@SpringBootConfiguration` (que es un `@Configuration`) + `@EnableAutoConfiguration` + `@ComponentScan`. Con WebFlux, el servidor es **Netty** (*event loop*, no bloqueante). Actuator expone `/actuator/health` con los grupos `liveness` y `readiness`.
 - **Por qué aquí:** la clase está en el paquete raíz `com.shop.returns`, para que el escaneo encuentre los beans de todos los módulos.
 - **Frase para la entrevista:** *"Kubernetes usa liveness para decidir si reinicia el contenedor y readiness para decidir si le manda tráfico."*
 
 ### Docker Compose frente a Testcontainers
-- **Qué es:** los dos levantan contenedores. Compose lo hace a mano, para desarrollar, y los datos persisten. Testcontainers lo hace desde el propio test, para ese test, siempre limpio.
+- **Qué es:** los dos levantan contenedores. Compose lo hace a mano, para desarrollar, y los datos persisten entre arranques. Testcontainers lo hace desde el propio test: cada ejecución empieza con contenedores nuevos y vacíos, y al terminar se borran.
+- **Ojo:** con contenedores `static`, como los nuestros, **todos los tests de una clase comparten el mismo contenedor**, así que los datos de un test siguen ahí en el siguiente. Por eso cada test usa ids únicos o limpia lo que crea.
+- **Reproducible de verdad:** solo si la versión de la imagen está fija (`mongo:8`, `apache/kafka:4.4.0`). Con `latest`, otro día podría descargarse otra versión.
 - **Por qué aquí:** los IT tocan un MongoDB y un Kafka **reales**; un sustituto en memoria podría comportarse distinto que producción.
 - **Frase para la entrevista:** *"Con Testcontainers cada ejecución levanta dependencias reales y limpias, así que el test es reproducible en cualquier máquina y en CI."*
 
 ### Kafka en modo KRaft
-- **Qué es:** desde Kafka 4, Kafka se coordina solo, sin **ZooKeeper**. Un nodo puede ser a la vez `broker` (guarda los mensajes) y `controller` (coordina el clúster).
+- **Qué es:** KRaft es el modo en el que Kafka se coordina solo, sin **ZooKeeper**. Existe desde Kafka 2.8 y está listo para producción desde la 3.3; **Kafka 4.0 eliminó ZooKeeper**, así que ahora KRaft es obligatorio. Un nodo puede ser a la vez `broker` (guarda los mensajes) y `controller` (coordina el clúster).
 
 ### Las piezas del AI Harness
 | Pieza | Para qué |

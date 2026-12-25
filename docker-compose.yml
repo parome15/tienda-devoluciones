@@ -19,7 +19,7 @@ services:
       retries: 20
 
   kafka:
-    image: apache/kafka:latest
+    image: apache/kafka:4.4.0   # versión fija: "latest" haría el entorno no reproducible
     container_name: returns-kafka
     ports:
       - "${KAFKA_PORT:-9092}:9092"
