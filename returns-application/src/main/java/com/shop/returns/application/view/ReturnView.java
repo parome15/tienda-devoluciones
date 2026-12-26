@@ -9,13 +9,18 @@ import com.shop.returns.domain.model.ReturnStatus;
 import java.time.Instant;
 import java.util.List;
 
-/** Lo que el caso de uso devuelve hacia fuera: una foto de la devolución, sin la versión interna. */
+/**
+ * Lo que los casos de uso devuelven hacia fuera: una foto de la devolución, sin la versión interna.
+ *
+ * @param rejectionReason motivo del rechazo; {@code null} si no está rechazada
+ */
 public record ReturnView(
         ReturnId id,
         OrderId orderId,
         ReturnStatus status,
         List<ReturnLine> lines,
         Money refundAmount,
+        String rejectionReason,
         Instant requestedAt) {
 
     public ReturnView {
@@ -29,6 +34,7 @@ public record ReturnView(
                 returnRequest.status(),
                 returnRequest.lines(),
                 returnRequest.refundAmount(),
+                returnRequest.rejectionReason(),
                 returnRequest.requestedAt());
     }
 }

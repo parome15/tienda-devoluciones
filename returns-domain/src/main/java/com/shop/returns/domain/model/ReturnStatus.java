@@ -2,7 +2,8 @@ package com.shop.returns.domain.model;
 
 /**
  * Estados de una devolución: {@code REQUESTED → APPROVED | REJECTED} y {@code APPROVED → REFUNDED}.
- * Las transiciones se programan en la etapa 2; en la etapa 1 solo se crean en {@code REQUESTED}.
+ * Las transiciones están en {@link ReturnRequest}; {@code APPROVED → REFUNDED} llega en la etapa 3.
+ * {@code REJECTED} y {@code REFUNDED} son estados finales.
  */
 public enum ReturnStatus {
     REQUESTED,

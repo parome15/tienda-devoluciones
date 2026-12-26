@@ -5,6 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
+import com.shop.returns.application.approve.ApproveReturnCommandHandler;
+import com.shop.returns.application.query.GetReturnQueryHandler;
+import com.shop.returns.application.reject.RejectReturnCommandHandler;
 import com.shop.returns.application.request.RequestReturnCommand;
 import com.shop.returns.application.request.RequestReturnCommandHandler;
 import com.shop.returns.application.view.ReturnView;
@@ -48,13 +51,21 @@ class ReturnControllerTest {
 
     @Mock
     RequestReturnCommandHandler handler;
+    // Desde la etapa 2 el controlador también aprueba, rechaza y consulta; aquí no se usan
+    @Mock
+    ApproveReturnCommandHandler approveHandler;
+    @Mock
+    RejectReturnCommandHandler rejectHandler;
+    @Mock
+    GetReturnQueryHandler getReturnHandler;
 
     WebTestClient client;
 
     @BeforeEach
     void setUp() {
         client = WebTestClient
-                .bindToController(new ReturnController(handler, new ReturnRestMapper()))
+                .bindToController(new ReturnController(
+                        handler, approveHandler, rejectHandler, getReturnHandler, new ReturnRestMapper()))
                 .controllerAdvice(new ApiExceptionHandler())
                 .build();
     }
@@ -75,7 +86,7 @@ class ReturnControllerTest {
         given(handler.handle(any())).willAnswer(invocation -> {
             RequestReturnCommand command = invocation.getArgument(0);
             return Mono.just(new ReturnView(ReturnId.newId(), command.orderId(), ReturnStatus.REQUESTED,
-                    command.lines(), Money.euros("59.9"), NOW));
+                    command.lines(), Money.euros("59.9"), null, NOW));
         });
     }
 
@@ -97,7 +108,7 @@ class ReturnControllerTest {
         ReturnId id = ReturnId.of("3f0c8a52-6d0b-4c6e-9a4e-2f1b7f5d9a10");
         given(handler.handle(any())).willReturn(Mono.just(new ReturnView(id, new OrderId("order-1001"),
                 ReturnStatus.REQUESTED, List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.90"), NOW)));
+                Money.euros("59.90"), null, NOW)));
 
         post(request("\"order-1001\"", VALID_LINE))
                 .expectStatus().isCreated()
@@ -111,7 +122,8 @@ class ReturnControllerTest {
                 .jsonPath("$.lines[0].reason").isEqualTo("DAMAGED")
                 .jsonPath("$.refundAmount.amount").isEqualTo("59.90")
                 .jsonPath("$.refundAmount.currency").isEqualTo("EUR")
-                .jsonPath("$.requestedAt").isEqualTo("2026-12-26T12:00:00Z");
+                .jsonPath("$.requestedAt").isEqualTo("2026-12-26T12:00:00Z")
+                .jsonPath("$.rejectionReason").doesNotExist();
     }
 
     @Test

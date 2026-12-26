@@ -1,5 +1,6 @@
 package com.shop.returns.domain.model;
 
+import com.shop.returns.domain.exception.InvalidReturnTransitionException;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
@@ -7,10 +8,10 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Una solicitud de devolución. Es inmutable: cada cambio de estado (etapa 2) devolverá
- * un {@code ReturnRequest} nuevo.
+ * Una solicitud de devolución. Es inmutable: cada cambio de estado ({@link #approve()},
+ * {@link #reject(String)}) devuelve un {@code ReturnRequest} nuevo y deja el original igual.
  *
- * @param rejectionReason motivo del rechazo; {@code null} mientras no esté rechazada
+ * @param rejectionReason motivo del rechazo; obligatorio si está {@code REJECTED} y {@code null} en otro estado
  * @param version         versión para el bloqueo optimista; {@code null} si aún no se ha guardado
  */
 public record ReturnRequest(
@@ -22,6 +23,9 @@ public record ReturnRequest(
         String rejectionReason,
         Instant requestedAt,
         Long version) {
+
+    /** Longitud máxima del motivo de rechazo (A4). */
+    public static final int MAX_REJECTION_REASON_LENGTH = 500;
 
     public ReturnRequest {
         Objects.requireNonNull(id, "El id de la devolución es obligatorio");
@@ -41,6 +45,79 @@ public record ReturnRequest(
                         "La devolución repite el producto " + line.productId());
             }
         }
+        rejectionReason = checkRejectionReason(status, rejectionReason);
+    }
+
+    /**
+     * Invariante del motivo de rechazo: obligatorio si el estado es {@code REJECTED} (sin
+     * espacios al principio ni al final, no en blanco y de como mucho 500 caracteres) y
+     * {@code null} en cualquier otro estado. "Espacio" y "en blanco" siguen la definición de
+     * {@link #isBlankRejectionReason(String)}.
+     */
+    private static String checkRejectionReason(ReturnStatus status, String rejectionReason) {
+        if (status != ReturnStatus.REJECTED) {
+            if (rejectionReason != null) {
+                throw new IllegalArgumentException(
+                        "Solo una devolución rechazada puede tener motivo de rechazo (estado " + status + ")");
+            }
+            return null;
+        }
+        if (isBlankRejectionReason(rejectionReason)) {
+            throw new IllegalArgumentException("Una devolución rechazada necesita un motivo que no esté en blanco");
+        }
+        String stripped = stripRejectionReason(rejectionReason);
+        if (stripped.length() > MAX_REJECTION_REASON_LENGTH) {
+            throw new IllegalArgumentException(
+                    "El motivo de rechazo no puede tener más de %d caracteres".formatted(MAX_REJECTION_REASON_LENGTH));
+        }
+        return stripped;
+    }
+
+    /**
+     * La única definición de "en blanco" del motivo de rechazo (spec §2.1). Un motivo está en
+     * blanco si es {@code null} o si todos sus caracteres son espacios según
+     * {@link #isRejectionReasonSpace(int)}. La API la reutiliza para responder 400 antes de
+     * llegar al dominio.
+     */
+    public static boolean isBlankRejectionReason(String reason) {
+        return reason == null || reason.codePoints().allMatch(ReturnRequest::isRejectionReasonSpace);
+    }
+
+    /**
+     * Un carácter (code point) cuenta como espacio si {@link Character#isWhitespace(int)} o
+     * {@link Character#isSpaceChar(int)} lo dicen (así entran U+00A0, U+202F y U+2007, que
+     * {@link String#isBlank()} no ve), o si es un espacio de ancho cero: U+200B o U+FEFF.
+     */
+    private static boolean isRejectionReasonSpace(int codePoint) {
+        return Character.isWhitespace(codePoint)
+                || Character.isSpaceChar(codePoint)
+                || codePoint == '\u200B'
+                || codePoint == '\uFEFF';
+    }
+
+    /**
+     * Quita los espacios del principio y del final con la misma definición que
+     * {@link #isBlankRejectionReason(String)}; los de dentro se conservan. Recorre por code
+     * points para no partir un par sustituto.
+     */
+    private static String stripRejectionReason(String reason) {
+        int start = 0;
+        int end = reason.length();
+        while (start < end) {
+            int codePoint = reason.codePointAt(start);
+            if (!isRejectionReasonSpace(codePoint)) {
+                break;
+            }
+            start += Character.charCount(codePoint);
+        }
+        while (end > start) {
+            int codePoint = reason.codePointBefore(end);
+            if (!isRejectionReasonSpace(codePoint)) {
+                break;
+            }
+            end -= Character.charCount(codePoint);
+        }
+        return reason.substring(start, end);
     }
 
     /**
@@ -51,6 +128,41 @@ public record ReturnRequest(
         Objects.requireNonNull(order, "El pedido es obligatorio");
         Money refundAmount = order.refundFor(lines);
         return new ReturnRequest(id, order.id(), lines, ReturnStatus.REQUESTED, refundAmount, null, requestedAt, null);
+    }
+
+    /**
+     * Aprueba la devolución: {@code REQUESTED → APPROVED}. Devuelve una copia nueva que
+     * conserva la {@code version} leída, para que al guardarla funcione el bloqueo optimista.
+     *
+     * @throws InvalidReturnTransitionException si no está en {@code REQUESTED}
+     */
+    public ReturnRequest approve() {
+        requireStatusForTransition(ReturnStatus.APPROVED);
+        return withStatus(ReturnStatus.APPROVED, null);
+    }
+
+    /**
+     * Rechaza la devolución con un motivo: {@code REQUESTED → REJECTED}. El motivo se guarda
+     * sin espacios al principio ni al final (con la definición de espacio de
+     * {@link #isBlankRejectionReason(String)}).
+     *
+     * @throws InvalidReturnTransitionException si no está en {@code REQUESTED}
+     * @throws IllegalArgumentException         si el motivo falta, está en blanco o tiene más de 500 caracteres
+     */
+    public ReturnRequest reject(String reason) {
+        requireStatusForTransition(ReturnStatus.REJECTED);
+        return withStatus(ReturnStatus.REJECTED, reason);
+    }
+
+    /** Aprobar y rechazar solo se pueden hacer desde {@code REQUESTED}. */
+    private void requireStatusForTransition(ReturnStatus target) {
+        if (status != ReturnStatus.REQUESTED) {
+            throw new InvalidReturnTransitionException(id, status, target);
+        }
+    }
+
+    private ReturnRequest withStatus(ReturnStatus newStatus, String newRejectionReason) {
+        return new ReturnRequest(id, orderId, lines, newStatus, refundAmount, newRejectionReason, requestedAt, version);
     }
 
     /** Unidades de un producto en esta devolución (0 si no lo incluye). */

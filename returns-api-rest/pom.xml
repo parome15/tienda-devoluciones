@@ -90,6 +90,9 @@
                                 <annotationLibrary>none</annotationLibrary>
                                 <dateLibrary>java8</dateLibrary>
                                 <hideGenerationTimestamp>true</hideGenerationTimestamp>
+                                <!-- Los campos opcionales a null no se escriben en el JSON
+                                     (por ejemplo, rejectionReason solo aparece si está rechazada) -->
+                                <additionalModelTypeAnnotations>@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)</additionalModelTypeAnnotations>
                             </configOptions>
                         </configuration>
                     </execution>

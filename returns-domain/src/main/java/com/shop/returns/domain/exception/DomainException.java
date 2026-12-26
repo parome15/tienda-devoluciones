@@ -6,4 +6,12 @@ public abstract class DomainException extends RuntimeException {
     protected DomainException(String message) {
         super(message);
     }
+
+    /**
+     * Para cuando la excepción de dominio traduce otra de más abajo (por ejemplo, de Spring Data):
+     * se guarda la original como causa para no perder la traza al investigar un error.
+     */
+    protected DomainException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

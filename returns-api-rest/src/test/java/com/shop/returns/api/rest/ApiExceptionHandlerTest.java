@@ -2,10 +2,15 @@ package com.shop.returns.api.rest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.shop.returns.domain.exception.ConcurrentReturnUpdateException;
+import com.shop.returns.domain.exception.InvalidReturnTransitionException;
 import com.shop.returns.domain.exception.OrderNotFoundException;
+import com.shop.returns.domain.exception.ReturnNotFoundException;
 import com.shop.returns.domain.exception.ReturnRule;
 import com.shop.returns.domain.exception.ReturnRuleViolationException;
 import com.shop.returns.domain.model.OrderId;
+import com.shop.returns.domain.model.ReturnId;
+import com.shop.returns.domain.model.ReturnStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -53,5 +58,52 @@ class ApiExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getDetail()).isEqualTo("producto repetido");
+    }
+
+    // --- etapa 2 ---
+
+    @Test
+    void return_not_found_is_404() {
+        ReturnId id = ReturnId.newId();
+
+        ResponseEntity<ProblemDetail> response = handler.handleReturnNotFound(new ReturnNotFoundException(id));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getTitle()).isEqualTo("Devolución no encontrada");
+        assertThat(response.getBody().getDetail()).contains(id.toString());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReturnStatus.class, names = {"APPROVED", "REJECTED", "REFUNDED"})
+    void invalid_transition_is_409_with_conflict_and_current_status(ReturnStatus current) {
+        ReturnId id = ReturnId.newId();
+
+        ResponseEntity<ProblemDetail> response = handler.handleInvalidTransition(
+                new InvalidReturnTransitionException(id, current, ReturnStatus.APPROVED));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getStatus()).isEqualTo(409);
+        assertThat(response.getBody().getTitle()).isEqualTo("Transición de estado no permitida");
+        assertThat(response.getBody().getProperties())
+                .containsEntry("conflict", "INVALID_TRANSITION")
+                .containsEntry("currentStatus", current.name());
+    }
+
+    @Test
+    void concurrent_update_is_409_version_conflict_without_current_status() {
+        ReturnId id = ReturnId.newId();
+
+        ResponseEntity<ProblemDetail> response = handler.handleConcurrentUpdate(
+                new ConcurrentReturnUpdateException(id, new IllegalStateException("versión")));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getTitle()).isEqualTo("Conflicto de versión");
+        assertThat(response.getBody().getDetail()).contains(id.toString());
+        assertThat(response.getBody().getProperties())
+                .containsEntry("conflict", "VERSION_CONFLICT")
+                .doesNotContainKey("currentStatus");
     }
 }

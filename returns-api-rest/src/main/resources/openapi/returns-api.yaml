@@ -11,6 +11,8 @@ servers:
 tags:
   - name: Returns
     description: Solicitudes de devolución
+  - name: Orders
+    description: Consultas por pedido
 paths:
   /returns:
     post:
@@ -53,8 +55,148 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /returns/{returnId}:
+    get:
+      tags: [Returns]
+      operationId: getReturn
+      summary: Consultar una devolución
+      parameters:
+        - $ref: '#/components/parameters/ReturnId'
+      responses:
+        '200':
+          description: La devolución
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '400':
+          description: El id no es un UUID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: La devolución no existe
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /returns/{returnId}/approve:
+    post:
+      tags: [Returns]
+      operationId: approveReturn
+      summary: Aprobar una devolución en estado REQUESTED
+      parameters:
+        - $ref: '#/components/parameters/ReturnId'
+      responses:
+        '200':
+          description: Devolución aprobada, en estado APPROVED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '400':
+          description: El id no es un UUID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: La devolución no existe
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Transición no permitida (conflict INVALID_TRANSITION) u otra petición la ha cambiado a la vez (conflict VERSION_CONFLICT)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /returns/{returnId}/reject:
+    post:
+      tags: [Returns]
+      operationId: rejectReturn
+      summary: Rechazar, con un motivo, una devolución en estado REQUESTED
+      parameters:
+        - $ref: '#/components/parameters/ReturnId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectReturnRequest'
+      responses:
+        '200':
+          description: Devolución rechazada, en estado REJECTED y con rejectionReason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '400':
+          description: Datos inválidos (motivo que falta, en blanco o de más de 500 caracteres; id que no es un UUID)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: La devolución no existe
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Transición no permitida (conflict INVALID_TRANSITION) u otra petición la ha cambiado a la vez (conflict VERSION_CONFLICT)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /orders/{orderId}/returns:
+    get:
+      tags: [Orders]
+      operationId: listOrderReturns
+      summary: Devoluciones de un pedido, en orden de solicitud
+      description: |
+        No comprueba que el pedido exista: es una búsqueda filtrada, y si el pedido no
+        tiene devoluciones (o no existe) la respuesta es una lista vacía.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: order-1001
+      responses:
+        '200':
+          description: Las devoluciones del pedido, ordenadas por requestedAt y después por id
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReturnResponse'
 components:
+  parameters:
+    ReturnId:
+      name: returnId
+      in: path
+      required: true
+      description: Id de la devolución (UUID)
+      schema:
+        type: string
+        format: uuid
   schemas:
+    RejectReturnRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Motivo del rechazo; no puede estar en blanco
+          pattern: '[\s\S]*\S[\s\S]*'
+          example: El producto se ha usado
     RequestReturnRequest:
       type: object
       required: [orderId, lines]
@@ -107,6 +249,10 @@ components:
             $ref: '#/components/schemas/ReturnLineResponse'
         refundAmount:
           $ref: '#/components/schemas/MoneyResponse'
+        rejectionReason:
+          type: string
+          description: Motivo del rechazo; solo aparece si la devolución está rechazada
+          example: El producto se ha usado
         requestedAt:
           type: string
           format: date-time
@@ -158,3 +304,10 @@ components:
           type: string
           description: Solo en los 422, el código de la regla incumplida
           enum: [ORDER_NOT_DELIVERED, RETURN_WINDOW_EXPIRED, EXCLUDED_CATEGORY, PRODUCT_NOT_IN_ORDER, QUANTITY_EXCEEDED]
+        conflict:
+          type: string
+          description: Solo en los 409, el tipo de conflicto
+          enum: [INVALID_TRANSITION, VERSION_CONFLICT]
+        # Solo en los 409 INVALID_TRANSITION: el estado en el que está la devolución
+        currentStatus:
+          $ref: '#/components/schemas/ReturnStatusCode'

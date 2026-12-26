@@ -63,6 +63,18 @@ public final class TestData {
         return new RequestReturnCommand(ORDER_ID, List.of(lines));
     }
 
+    /** Una devolución guardada (con versión 3), en el estado que se pida: para aprobar, rechazar y consultar. */
+    public static ReturnRequest storedReturn(ReturnStatus status) {
+        return new ReturnRequest(ReturnId.newId(), ORDER_ID, List.of(line(TSHIRT, 2)), status, Money.euros("19.98"),
+                status == ReturnStatus.REJECTED ? "Producto usado" : null, NOW.minusSeconds(3600), 3L);
+    }
+
+    /** Lo que devuelve MongoDB al guardar: lo mismo con la versión siguiente. */
+    public static ReturnRequest withNextVersion(ReturnRequest toSave) {
+        return new ReturnRequest(toSave.id(), toSave.orderId(), toSave.lines(), toSave.status(),
+                toSave.refundAmount(), toSave.rejectionReason(), toSave.requestedAt(), toSave.version() + 1);
+    }
+
     /** Una devolución anterior del pedido, en el estado que se pida. */
     public static ReturnRequest previousReturn(ReturnStatus status, ReturnLine... lines) {
         return new ReturnRequest(ReturnId.newId(), ORDER_ID, List.of(lines), status, Money.euros("1.00"),

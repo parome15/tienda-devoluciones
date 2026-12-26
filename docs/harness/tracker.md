@@ -105,3 +105,63 @@ Un hecho `suspected` o `unproven` nunca se usa como si fuera `confirmed`.
   - `domain.md` dice que el build impide Lombok, pero el Enforcer no lo prohíbe;
   - el README usa el puerto 8080 fijo en el health check;
   - `returns-domain/pom.xml` empieza con BOM UTF-8.
+
+## Etapa 2 · Aprobar, rechazar y consultar
+
+| Hecho | Estado | Evidencia |
+|---|---|---|
+| La spec de la etapa 2 está aprobada | `confirmed` | Pau: "Apruebo la spec" (2026-12-26) |
+| El código de producción de la etapa 2 compila | `confirmed` | `.\mvnw.cmd -q compile` → `EXIT=0` (repetido por el orquestador después del `implementer`, también tras el arreglo del motivo en blanco) |
+| El dominio sigue sin Spring y no hay `.block()` en producción | `confirmed` | `grep` en `returns-*/src/main`: ningún `org.springframework` en `returns-domain`, ningún `.block(`, un solo `subscribe(` (el de `SampleOrdersLoader`, de la etapa 1) |
+| Tres tests de la etapa 1 se rompen por los cambios de firma y la invariante de `rejectionReason` | `confirmed` | `implementer`: `test-compile` → salida 1 en `ReturnControllerTest` y `ReturnRestMapperTest`; `RepositoryAdaptersTest.finds_returns_of_an_order_in_any_status` → `IllegalArgumentException` (crea un `REJECTED` sin motivo). Los arregla el `tester` |
+| Un motivo de rechazo hecho solo de U+2003 pasaba el `@Pattern` y acabaría en 500; corregido con `isBlank()` en `ReturnRestMapper` | `confirmed` | Lo vio el `implementer`. Test del controlador y del IT cambiados para esperar 500: `Status expected:<500 INTERNAL_SERVER_ERROR> but was:<400 BAD_REQUEST>`; restaurados, en verde |
+| Los tests de la etapa 2 pasan: 259 unitarios y 78 IT | `confirmed` | `.\mvnw.cmd -q clean verify` → `EXIT=0` (repetido por el orquestador); suma de `TEST-*.xml`: surefire 259, failsafe 78, 0 fallos y 0 errores. Los `ERROR` del log son los de los tests del 500 genérico, esperados |
+| Los tests delicados se han visto fallar | `confirmed` | Mutaciones del `tester`: 500 sin mensaje interno (`to contain: "s3cr3t"` falla), traducción de la excepción de versión (`but was: DataAccessResourceFailureException`), orden de la lista (`$[0].id expected:<…> but was:<…>`), concurrencia exigiendo `[200, 200]` (`Expecting actual: [200, 409]`) |
+| Aprobar y rechazar a la vez: siempre un 200 y un 409, y MongoDB con el estado del ganador | `confirmed` | `@RepeatedTest(20)` en 5 ejecuciones del `tester`: 100/100; ganó aprobar 60 y rechazar 40; el perdedor recibió `VERSION_CONFLICT` 97 veces e `INVALID_TRANSITION` 3 |
+| El 500 genérico no tapa el 404 de una ruta inexistente ni el 405 | `confirmed` | `ApiErrorsIT` (aplicación entera): ruta inexistente → 404; `DELETE /returns/{id}` y `GET /returns/{id}/approve` → 405 |
+| Un motivo hecho solo de U+00A0 (o U+202F, U+2007) pasa la API y el dominio y queda como `REJECTED` con un motivo invisible | `confirmed` | `jshell`: para U+00A0, `@Pattern` → `true`, `isBlank()` → `false`, `strip()` no lo quita; `Character.isSpaceChar` → `true`. Hallazgo MEDIA (M1) del `reviewer` |
+| `"  " + 500 caracteres + "  "` da 400 por HTTP aunque el dominio lo acepta | `suspected` | `@Size` mide antes del `strip()`; lo razona el `tester`. La API es más estricta, nunca da 500 |
+| `UUID.fromString` acepta UUID "flojos" (`1-2-3-4-5`) | `confirmed` | `jshell`: `1-2-3-4-5 -> 00000001-0002-0003-0004-000000000005`. Que por HTTP dé 404 en vez de 400 sigue `suspected` (B4 del `reviewer`) |
+| Un error a mitad de `GET /orders/{id}/returns` puede salir como 200 con el JSON cortado | `suspected` | El controlador devuelve el `Flux` en streaming y `handleUnexpected` no mira `isCommitted()` (B3 del `reviewer`). Sin reproducir |
+| El arreglo de `isBlank()` en `ReturnRestMapper` lo hizo el `implementer`, no el `tester` | `confirmed` | El orquestador se lo encargó al `implementer` y lo compiló (`EXIT=0`) antes de lanzar al `tester` |
+| B3 era real: con un documento corrupto después de uno válido, `GET /orders/{id}/returns` responde 200 y corta el JSON | `confirmed` | `CorruptReturnDocumentIT` (vuelta 2, antes del arreglo): `Status expected:<500> but was:<200 OK>`; respuesta cruda `200`, `transfer-encoding: chunked`, el array sin `]` y `PrematureCloseException` |
+| `GET /returns/{id}` de un documento corrupto ya da 500 con Problem Details | `confirmed` | `getting_a_corrupt_document_is_500_problem_details` pasa antes del arreglo: B2 no se reproduce para la consulta de una sola devolución |
+| M1 se reproduce de punta a punta: `{"reason":"\u00A0\u00A0"}` → 200 y la devolución queda rechazada | `confirmed` | `ApproveRejectReturnIT.reason_of_only_non_breaking_spaces_is_400_and_the_return_stays_requested`: `Status expected:<400 BAD_REQUEST> but was:<200 OK>`; 10 fallos en el dominio y 13 en api-rest con los tests nuevos |
+| El `tester` no tocó `src/main` en la vuelta 2 | `confirmed` | `find returns-*/src/main returns-*/pom.xml -newer <spec editada antes de la vuelta>` → ningún fichero |
+| M1, B3 y B6 corregidos; toda la etapa en verde tras la vuelta 2 | `confirmed` | `.\mvnw.cmd -q clean verify` → `EXIT=0` (repetido por el orquestador); surefire 282 y failsafe 83, 0 fallos y 0 errores. Los tests de la vuelta 2 que fallaban (M1 en dominio, mapper, controlador e IT; `CorruptReturnDocumentIT` de la lista) ahora pasan |
+| El `implementer` no tocó `src/test` en la vuelta 2 | `confirmed` | `find returns-*/src/test -newer CorruptReturnDocumentIT.java` → ningún fichero |
+| El `log.error` de las `ErrorResponse` 5xx (B6) se escribe | `unproven` | Sin test: no hay una petición HTTP normal que haga llegar una `ErrorResponse` 5xx a `handleUnexpected` |
+| Algunos caracteres invisibles (U+200C, U+200D, U+2060, U+180E, U+00AD, U+3164, U+0085) siguen sin contar como "en blanco" | `confirmed` | `jshell`: para todos, `isWhitespace` → `false` e `isSpaceChar` → `false` (tipos 16 `FORMAT`, 5 y 15). Cumple la spec §2.1; cerrarlo sería un cambio de spec (B10) |
+| La API de la etapa 2 funciona a mano con el perfil `local` | `confirmed` | `docker compose up -d --wait`, `install -DskipTests "-DskipITs"` y `spring-boot:run` con `local`: "Cargados 4 pedidos de ejemplo". `POST /returns` (camiseta de `order-1001`) → 201; `approve` → 200 `APPROVED`; otra vez → 409 `INVALID_TRANSITION` con `currentStatus: APPROVED`; `reject` de la aprobada → 409; `GET /returns/{id}` → 200; id inexistente → 404 "Devolución no encontrada"; `abc` → 400; `reject` con `"  Etiqueta arrancada  "` → 200 con el motivo recortado; `"\u00A0\u00A0"` → 400; `GET /orders/order-1001/returns` → 200 en orden; pedido inexistente → `[]`. Después, aplicación parada (puerto 8080 libre) y `docker compose stop` |
+| El `requestedAt` de la respuesta de `POST /returns` lleva más decimales que el de `GET` | `confirmed` | A mano: POST `19:35:18.5052217Z`, GET `19:35:18.505Z`. MongoDB guarda milisegundos y el POST responde con el `Instant` del `Clock` antes de guardar. Viene de la etapa 1; BAJA, sin corregir |
+
+### Primera revisión del `reviewer` (etapa 2)
+
+- **Vuelta 1:** `CAMBIOS NECESARIOS`, con 0 ALTA, 1 MEDIA y 9 BAJA:
+  - M1. Un motivo hecho solo de espacios no separables (U+00A0, U+202F, U+2007) se acepta: la devolución queda rechazada para siempre con un motivo invisible.
+  - B1. `@Size` mide antes del `strip()` y en unidades UTF-16.
+  - B2. Un documento de MongoDB que el dominio no acepta da 500 en su `GET`, en la lista del pedido y en cada `POST /returns` de ese pedido.
+  - B3. Un error a mitad de la lista puede salir como 200 con el JSON cortado.
+  - B4. Spring acepta UUID "flojos" y daría 404 en vez de 400.
+  - B5. El `orderId` del `GET` no tiene límites en el contrato.
+  - B6. Las `ErrorResponse` 5xx no van al log.
+  - B7. Un cuerpo enorme en `/reject` está sin probar.
+  - B8. Un `System.out.println` en `ApproveRejectReturnIT:425` y un test de eventos con cuatro comprobaciones.
+  - B9. Falta la nota de aprendizaje (se escribe al final).
+- **Pau decide** (2026-12-26): corregir M1 (una sola definición de "en blanco" en el dominio), B3 (`collectList()` en la lista) con un IT de B2 que lo demuestre, B6 (log de las `ErrorResponse` 5xx) y B8 (quitar el `println`). B1, B4, B5 y B7 quedan pendientes; B9 se hace al cerrar la etapa. Aclaraciones añadidas a la spec (§2.1 y §6).
+
+### Segunda revisión del `reviewer` (etapa 2)
+
+- **Vuelta 2:** `APROBADO`. M1, B3, B6 y B8 (`println`) corregidos; "en blanco" vive en un solo sitio (`ReturnRequest.isBlankRejectionReason`) y el mapper lo reutiliza. 0 ALTA, 0 MEDIA.
+- **Pendientes BAJA de la etapa 2** (no bloquean):
+  - B1. `@Size` mide antes del recorte y en unidades UTF-16 (300 emojis dan 400).
+  - B2. Un documento corrupto hace fallar con 500 cada `POST /returns` de su pedido (R6 lee todas sus devoluciones); sin test.
+  - B4. UUID "flojos" (`1-2-3-4-5`) darían 404 en vez de 400 por HTTP.
+  - B5. El `orderId` de `GET /orders/{id}/returns` no tiene límites en el contrato.
+  - B7. Un motivo de 1 MB en `/reject` está sin probar.
+  - B8 (2.º punto). `ReturnDecisionEventsTest:54-73` hace cuatro comprobaciones por test.
+  - B10. Caracteres invisibles de formato (U+2060, U+200D...) siguen contando como texto.
+  - B11. El log de las `ErrorResponse` 5xx no tiene test (se puede con `OutputCaptureExtension` llamando al handler directamente).
+  - B12. Tres comentarios de tests siguen hablando de `isBlank()`.
+  - B13. Orden de imports en `CorruptReturnDocumentIT`.
+- **Cierre:** nota `docs/aprendizaje/02-aprobar-rechazar-y-consultas.md` con 5 preguntas de repaso (B9 resuelto). Commit, fusión en `main` y push: pendientes de la decisión de Pau.

@@ -3,11 +3,13 @@ package com.shop.returns.api.rest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.shop.returns.api.rest.generated.model.RejectReturnRequest;
 import com.shop.returns.api.rest.generated.model.RequestReturnRequest;
 import com.shop.returns.api.rest.generated.model.ReturnLineRequest;
 import com.shop.returns.api.rest.generated.model.ReturnReasonCode;
 import com.shop.returns.api.rest.generated.model.ReturnResponse;
 import com.shop.returns.api.rest.generated.model.ReturnStatusCode;
+import com.shop.returns.application.reject.RejectReturnCommand;
 import com.shop.returns.application.request.RequestReturnCommand;
 import com.shop.returns.application.view.ReturnView;
 import com.shop.returns.domain.model.Money;
@@ -22,7 +24,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Traducción entre los DTOs del contrato OpenAPI y el command / view. */
 class ReturnRestMapperTest {
@@ -81,7 +86,7 @@ class ReturnRestMapperTest {
         ReturnId id = ReturnId.newId();
         ReturnView view = new ReturnView(id, new OrderId("order-1001"), ReturnStatus.REQUESTED,
                 List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.9"), Instant.parse("2026-12-26T12:00:00Z"));
+                Money.euros("59.9"), null, Instant.parse("2026-12-26T12:00:00Z"));
 
         ReturnResponse response = mapper.toResponse(view);
 
@@ -96,5 +101,62 @@ class ReturnRestMapperTest {
             assertThat(line.getQuantity()).isEqualTo(1);
             assertThat(line.getReason()).isEqualTo(ReturnReasonCode.DAMAGED);
         });
+        assertThat(response.getRejectionReason()).isNull();
+    }
+
+    // --- etapa 2 ---
+
+    @Test
+    void maps_rejected_view_with_its_reason() {
+        ReturnView view = new ReturnView(ReturnId.newId(), new OrderId("order-1001"), ReturnStatus.REJECTED,
+                List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
+                Money.euros("59.90"), "El producto se ha usado", Instant.parse("2026-12-26T12:00:00Z"));
+
+        ReturnResponse response = mapper.toResponse(view);
+
+        assertThat(response.getStatus()).isEqualTo(ReturnStatusCode.REJECTED);
+        assertThat(response.getRejectionReason()).isEqualTo("El producto se ha usado");
+    }
+
+    @Test
+    void maps_reject_request_to_command() {
+        UUID id = UUID.randomUUID();
+
+        RejectReturnCommand command = mapper.toRejectCommand(id, new RejectReturnRequest("El producto se ha usado"));
+
+        assertThat(command.returnId()).isEqualTo(new ReturnId(id));
+        assertThat(command.reason()).isEqualTo("El producto se ha usado");
+    }
+
+    /** Espacios que el {@code \S} del contrato no ve como espacio pero {@code isBlank()} sí (U+2003, U+001C, U+001F) y espacios corrientes. */
+    @ParameterizedTest
+    @ValueSource(strings = {"\u2003", "\u2003\u2003", "\u001C", "\u001F", " \t\n "})
+    void blank_reject_reason_is_an_invalid_request(String reason) {
+        UUID id = UUID.randomUUID();
+        RejectReturnRequest request = new RejectReturnRequest(reason);
+
+        assertThatThrownBy(() -> mapper.toRejectCommand(id, request))
+                .isInstanceOf(InvalidReturnRequestException.class);
+    }
+
+    /** Aclaración §2.1: los espacios no separables también cuentan como "en blanco". */
+    @ParameterizedTest
+    @ValueSource(strings = {"\u00A0", "\u202F", "\u00A0\u00A0", "\u2007", "\u200B", "\uFEFF"})
+    void reject_reason_of_only_non_breaking_or_zero_width_spaces_is_an_invalid_request(String reason) {
+        UUID id = UUID.randomUUID();
+        RejectReturnRequest request = new RejectReturnRequest(reason);
+
+        assertThatThrownBy(() -> mapper.toRejectCommand(id, request))
+                .isInstanceOf(InvalidReturnRequestException.class)
+                .hasMessage("El motivo del rechazo no puede estar en blanco");
+    }
+
+    @Test
+    void maps_approve_command_and_queries() {
+        UUID id = UUID.randomUUID();
+
+        assertThat(mapper.toApproveCommand(id).returnId()).isEqualTo(new ReturnId(id));
+        assertThat(mapper.toGetQuery(id).returnId()).isEqualTo(new ReturnId(id));
+        assertThat(mapper.toListOrderReturnsQuery("order-1001").orderId()).isEqualTo(new OrderId("order-1001"));
     }
 }
