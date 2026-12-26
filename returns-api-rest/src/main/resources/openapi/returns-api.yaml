@@ -1,0 +1,160 @@
+openapi: 3.0.3
+info:
+  title: Servicio de devoluciones y reembolsos
+  description: |
+    Contrato de la API REST (contract-first). Este fichero es la fuente de verdad:
+    openapi-generator crea a partir de él la interfaz reactiva y los DTOs al compilar.
+    Los errores siguen el formato Problem Details (RFC 9457).
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Returns
+    description: Solicitudes de devolución
+paths:
+  /returns:
+    post:
+      tags: [Returns]
+      operationId: requestReturn
+      summary: Solicitar la devolución de productos de un pedido entregado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestReturnRequest'
+      responses:
+        '201':
+          description: Solicitud aceptada, en estado REQUESTED
+          headers:
+            Location:
+              description: Ruta de la devolución creada (/returns/{id})
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '400':
+          description: Datos inválidos (JSON mal formado, campos que faltan, cantidades o motivos no válidos, producto repetido)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El pedido no existe
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Se incumple una regla de devolución (propiedad rule)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    RequestReturnRequest:
+      type: object
+      required: [orderId, lines]
+      properties:
+        orderId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '.*\S.*'
+          example: order-1001
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ReturnLineRequest'
+    ReturnLineRequest:
+      type: object
+      required: [productId, quantity, reason]
+      properties:
+        productId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '.*\S.*'
+          example: sku-shoes-42
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 99
+          example: 1
+        reason:
+          $ref: '#/components/schemas/ReturnReasonCode'
+    ReturnResponse:
+      type: object
+      required: [id, orderId, status, lines, refundAmount, requestedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          example: order-1001
+        status:
+          $ref: '#/components/schemas/ReturnStatusCode'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReturnLineResponse'
+        refundAmount:
+          $ref: '#/components/schemas/MoneyResponse'
+        requestedAt:
+          type: string
+          format: date-time
+    ReturnLineResponse:
+      type: object
+      required: [productId, quantity, reason]
+      properties:
+        productId:
+          type: string
+        quantity:
+          type: integer
+          format: int32
+        reason:
+          $ref: '#/components/schemas/ReturnReasonCode'
+    MoneyResponse:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          description: Importe con dos decimales, como texto para no perder precisión
+          example: '59.90'
+        currency:
+          type: string
+          example: EUR
+    ReturnReasonCode:
+      type: string
+      enum: [DAMAGED, WRONG_ITEM, NOT_AS_DESCRIBED, NO_LONGER_NEEDED, OTHER]
+    ReturnStatusCode:
+      type: string
+      enum: [REQUESTED, APPROVED, REJECTED, REFUNDED]
+    Problem:
+      type: object
+      description: Problem Details (RFC 9457)
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+        instance:
+          type: string
+        rule:
+          type: string
+          description: Solo en los 422, el código de la regla incumplida
+          enum: [ORDER_NOT_DELIVERED, RETURN_WINDOW_EXPIRED, EXCLUDED_CATEGORY, PRODUCT_NOT_IN_ORDER, QUANTITY_EXCEEDED]

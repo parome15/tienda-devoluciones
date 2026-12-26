@@ -1,6 +1,14 @@
 spring:
   application:
     name: returns-service
+  mongodb:
+    # La URI sale de la variable de entorno MONGODB_URI; el valor por defecto es el MongoDB
+    # de docker-compose (sin credenciales). En Spring Boot 4 la propiedad es spring.mongodb.uri.
+    uri: ${MONGODB_URI:mongodb://localhost:27017/returns}
+  data:
+    mongodb:
+      # Crea al arrancar los índices declarados con @Indexed (returns.orderId)
+      auto-index-creation: true
 
 server:
   # Se puede cambiar con la variable de entorno SERVER_PORT si el 8080 está ocupado
@@ -11,3 +19,9 @@ management:
     web:
       exposure:
         include: health,info
+
+returns:
+  # Categorías de producto que no se pueden devolver (regla R4)
+  excluded-categories:
+    - HYGIENE
+    - DIGITAL

@@ -1,2 +1,3 @@
 # Perfil "local": configuración para desarrollar en tu ordenador.
-# Aquí irán, en las próximas etapas, los datos de ejemplo y el simulador del proveedor de pagos.
+# Con este perfil se cargan los pedidos de ejemplo (SampleOrdersLoader).
+# En las próximas etapas irá aquí el simulador del proveedor de pagos.
