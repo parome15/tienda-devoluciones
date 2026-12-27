@@ -29,6 +29,7 @@ import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.shop.returns.application.event.ReturnEventPublisher;
 import org.springframework.context.ApplicationEventPublisher;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -53,7 +54,7 @@ class RejectReturnCommandHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new RejectReturnCommandHandler(returnRepository, eventPublisher, CLOCK);
+        handler = new RejectReturnCommandHandler(returnRepository, new ReturnEventPublisher(eventPublisher), CLOCK);
     }
 
     private ReturnRequest givenStored(ReturnStatus status) {

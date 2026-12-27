@@ -6,6 +6,7 @@ import com.shop.returns.api.rest.generated.model.RequestReturnRequest;
 import com.shop.returns.api.rest.generated.model.ReturnResponse;
 import com.shop.returns.application.approve.ApproveReturnCommandHandler;
 import com.shop.returns.application.query.GetReturnQueryHandler;
+import com.shop.returns.application.refund.RefundReturnCommandHandler;
 import com.shop.returns.application.reject.RejectReturnCommandHandler;
 import com.shop.returns.application.request.RequestReturnCommandHandler;
 import java.net.URI;
@@ -21,7 +22,7 @@ import reactor.core.publisher.Mono;
  * openapi-generator a partir de {@code returns-api.yaml} (contract-first): la ruta, los
  * {@code @RequestBody}, el {@code @Valid} y la conversión del id a {@link UUID} vienen de la interfaz.
  *
- * <p>Usa handlers de comandos (solicitar, aprobar, rechazar) y de consultas (ver una
+ * <p>Usa handlers de comandos (solicitar, aprobar, rechazar, reembolsar) y de consultas (ver una
  * devolución): en CQRS se separan los casos de uso, no los controladores.
  *
  * <p>Los errores no se tratan aquí: los traduce a Problem Details {@link ApiExceptionHandler}.
@@ -33,6 +34,7 @@ public class ReturnController implements ReturnsApi {
     private final RequestReturnCommandHandler requestReturnHandler;
     private final ApproveReturnCommandHandler approveReturnHandler;
     private final RejectReturnCommandHandler rejectReturnHandler;
+    private final RefundReturnCommandHandler refundReturnHandler;
     private final GetReturnQueryHandler getReturnHandler;
     private final ReturnRestMapper mapper;
 
@@ -60,6 +62,13 @@ public class ReturnController implements ReturnsApi {
         return rejectReturnRequest
                 .map(request -> mapper.toRejectCommand(returnId, request))
                 .flatMap(rejectReturnHandler::handle)
+                .map(view -> ResponseEntity.ok(mapper.toResponse(view)));
+    }
+
+    @Override
+    public Mono<ResponseEntity<ReturnResponse>> refundReturn(UUID returnId, ServerWebExchange exchange) {
+        return Mono.fromCallable(() -> mapper.toRefundCommand(returnId))
+                .flatMap(refundReturnHandler::handle)
                 .map(view -> ResponseEntity.ok(mapper.toResponse(view)));
     }
 

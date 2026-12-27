@@ -1,6 +1,8 @@
 package com.shop.returns.api.rest;
 
 import com.shop.returns.api.rest.generated.model.MoneyResponse;
+import com.shop.returns.api.rest.generated.model.PaymentMethodCode;
+import com.shop.returns.api.rest.generated.model.RefundResponse;
 import com.shop.returns.api.rest.generated.model.RejectReturnRequest;
 import com.shop.returns.api.rest.generated.model.RequestReturnRequest;
 import com.shop.returns.api.rest.generated.model.ReturnLineRequest;
@@ -11,12 +13,14 @@ import com.shop.returns.api.rest.generated.model.ReturnStatusCode;
 import com.shop.returns.application.approve.ApproveReturnCommand;
 import com.shop.returns.application.query.GetReturnQuery;
 import com.shop.returns.application.query.ListOrderReturnsQuery;
+import com.shop.returns.application.refund.RefundReturnCommand;
 import com.shop.returns.application.reject.RejectReturnCommand;
 import com.shop.returns.application.request.RequestReturnCommand;
 import com.shop.returns.application.view.ReturnView;
 import com.shop.returns.domain.model.Money;
 import com.shop.returns.domain.model.OrderId;
 import com.shop.returns.domain.model.ProductId;
+import com.shop.returns.domain.model.RefundReceipt;
 import com.shop.returns.domain.model.ReturnId;
 import com.shop.returns.domain.model.ReturnLine;
 import com.shop.returns.domain.model.ReturnReason;
@@ -84,6 +88,10 @@ public class ReturnRestMapper {
         return new RejectReturnCommand(new ReturnId(returnId), request.getReason());
     }
 
+    public RefundReturnCommand toRefundCommand(UUID returnId) {
+        return new RefundReturnCommand(new ReturnId(returnId));
+    }
+
     public GetReturnQuery toGetQuery(UUID returnId) {
         return new GetReturnQuery(new ReturnId(returnId));
     }
@@ -92,7 +100,10 @@ public class ReturnRestMapper {
         return new ListOrderReturnsQuery(new OrderId(orderId));
     }
 
-    /** {@code rejectionReason} es {@code null} si no está rechazada, y entonces no sale en el JSON. */
+    /**
+     * {@code rejectionReason} es {@code null} si no está rechazada, y {@code refund} si no está
+     * reembolsada: entonces no salen en el JSON.
+     */
     public ReturnResponse toResponse(ReturnView view) {
         return new ReturnResponse()
                 .id(view.id().value())
@@ -101,6 +112,7 @@ public class ReturnRestMapper {
                 .lines(view.lines().stream().map(this::toResponse).toList())
                 .refundAmount(toResponse(view.refundAmount()))
                 .rejectionReason(view.rejectionReason())
+                .refund(view.refund() == null ? null : toResponse(view.refund()))
                 .requestedAt(view.requestedAt().atOffset(ZoneOffset.UTC));
     }
 
@@ -109,6 +121,13 @@ public class ReturnRestMapper {
                 .productId(line.productId().value())
                 .quantity(line.quantity())
                 .reason(ReturnReasonCode.valueOf(line.reason().name()));
+    }
+
+    private RefundResponse toResponse(RefundReceipt receipt) {
+        return new RefundResponse()
+                .method(PaymentMethodCode.valueOf(receipt.method().name()))
+                .reference(receipt.reference())
+                .refundedAt(receipt.refundedAt().atOffset(ZoneOffset.UTC));
     }
 
     /** El importe viaja como texto ("59.90") para no perder precisión en el JSON. */

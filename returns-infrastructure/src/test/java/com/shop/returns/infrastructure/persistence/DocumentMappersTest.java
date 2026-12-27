@@ -9,6 +9,7 @@ import com.shop.returns.domain.model.OrderLine;
 import com.shop.returns.domain.model.OrderStatus;
 import com.shop.returns.domain.model.PaymentMethod;
 import com.shop.returns.domain.model.ProductId;
+import com.shop.returns.domain.model.RefundReceipt;
 import com.shop.returns.domain.model.ReturnId;
 import com.shop.returns.domain.model.ReturnLine;
 import com.shop.returns.domain.model.ReturnReason;
@@ -79,7 +80,7 @@ class DocumentMappersTest {
     void return_is_stored_with_simple_types_and_round_trips() {
         ReturnRequest request = new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
                 List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 3, ReturnReason.NOT_AS_DESCRIBED)),
-                ReturnStatus.REQUESTED, Money.euros("29.97"), null, NOW, null);
+                ReturnStatus.REQUESTED, Money.euros("29.97"), null, null, NOW, null);
 
         ReturnDocument document = returnMapper.toDocument(request);
 
@@ -95,9 +96,36 @@ class DocumentMappersTest {
     void rejected_return_keeps_its_reason() {
         ReturnRequest request = new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
                 List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 1, ReturnReason.OTHER)),
-                ReturnStatus.REJECTED, Money.euros("9.99"), "Producto usado", NOW, 1L);
+                ReturnStatus.REJECTED, Money.euros("9.99"), "Producto usado", null, NOW, 1L);
 
         assertThat(returnMapper.toDomain(returnMapper.toDocument(request))).isEqualTo(request);
+    }
+
+    /** Spec §5.3: el subdocumento {@code refund} (método, referencia y fecha). */
+    @Test
+    void refunded_return_stores_the_receipt_as_a_subdocument_and_round_trips() {
+        RefundReceipt receipt = new RefundReceipt(PaymentMethod.CARD, "rf_abc", NOW.plusSeconds(60));
+        ReturnRequest request = new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
+                List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 1, ReturnReason.OTHER)),
+                ReturnStatus.REFUNDED, Money.euros("9.99"), null, receipt, NOW, 2L);
+
+        ReturnDocument document = returnMapper.toDocument(request);
+
+        assertThat(document.status()).isEqualTo("REFUNDED");
+        assertThat(document.refund()).isEqualTo(new RefundReceiptDocument("CARD", "rf_abc", NOW.plusSeconds(60)));
+        assertThat(returnMapper.toDomain(document)).isEqualTo(request);
+    }
+
+    @Test
+    void return_not_refunded_has_no_refund_subdocument() {
+        ReturnRequest request = new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
+                List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 1, ReturnReason.OTHER)),
+                ReturnStatus.APPROVED, Money.euros("9.99"), null, null, NOW, 1L);
+
+        ReturnDocument document = returnMapper.toDocument(request);
+
+        assertThat(document.refund()).isNull();
+        assertThat(returnMapper.toDomain(document).refund()).isNull();
     }
 
     @Test

@@ -86,7 +86,7 @@ class ReturnRestMapperTest {
         ReturnId id = ReturnId.newId();
         ReturnView view = new ReturnView(id, new OrderId("order-1001"), ReturnStatus.REQUESTED,
                 List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.9"), null, Instant.parse("2026-12-26T12:00:00Z"));
+                Money.euros("59.9"), null, null, Instant.parse("2026-12-26T12:00:00Z"));
 
         ReturnResponse response = mapper.toResponse(view);
 
@@ -110,7 +110,7 @@ class ReturnRestMapperTest {
     void maps_rejected_view_with_its_reason() {
         ReturnView view = new ReturnView(ReturnId.newId(), new OrderId("order-1001"), ReturnStatus.REJECTED,
                 List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.90"), "El producto se ha usado", Instant.parse("2026-12-26T12:00:00Z"));
+                Money.euros("59.90"), "El producto se ha usado", null, Instant.parse("2026-12-26T12:00:00Z"));
 
         ReturnResponse response = mapper.toResponse(view);
 
@@ -158,5 +158,41 @@ class ReturnRestMapperTest {
         assertThat(mapper.toApproveCommand(id).returnId()).isEqualTo(new ReturnId(id));
         assertThat(mapper.toGetQuery(id).returnId()).isEqualTo(new ReturnId(id));
         assertThat(mapper.toListOrderReturnsQuery("order-1001").orderId()).isEqualTo(new OrderId("order-1001"));
+    }
+
+    // --- etapa 3 ---
+
+    @Test
+    void maps_refund_command() {
+        UUID id = UUID.randomUUID();
+
+        assertThat(mapper.toRefundCommand(id).returnId()).isEqualTo(new ReturnId(id));
+    }
+
+    @Test
+    void maps_refunded_view_with_its_receipt() {
+        Instant refundedAt = Instant.parse("2026-12-27T10:15:30Z");
+        ReturnView view = new ReturnView(ReturnId.newId(), new OrderId("order-1001"), ReturnStatus.REFUNDED,
+                List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
+                Money.euros("59.90"), null,
+                new com.shop.returns.domain.model.RefundReceipt(
+                        com.shop.returns.domain.model.PaymentMethod.GIFT_CARD, "GIFT_CARD-x", refundedAt),
+                Instant.parse("2026-12-26T12:00:00Z"));
+
+        ReturnResponse response = mapper.toResponse(view);
+
+        assertThat(response.getStatus()).isEqualTo(ReturnStatusCode.REFUNDED);
+        assertThat(response.getRefund().getMethod().name()).isEqualTo("GIFT_CARD");
+        assertThat(response.getRefund().getReference()).isEqualTo("GIFT_CARD-x");
+        assertThat(response.getRefund().getRefundedAt()).isEqualTo(OffsetDateTime.of(2026, 12, 27, 10, 15, 30, 0, ZoneOffset.UTC));
+    }
+
+    @Test
+    void view_without_receipt_has_no_refund() {
+        ReturnView view = new ReturnView(ReturnId.newId(), new OrderId("order-1001"), ReturnStatus.APPROVED,
+                List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
+                Money.euros("59.90"), null, null, Instant.parse("2026-12-26T12:00:00Z"));
+
+        assertThat(mapper.toResponse(view).getRefund()).isNull();
     }
 }

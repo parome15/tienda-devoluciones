@@ -45,6 +45,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- Binder de Kafka de Spring Cloud Stream: lleva a Kafka lo que se envía con StreamBridge -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream-binder-kafka</artifactId>
+        </dependency>
         <!-- Lombok solo se usa al compilar (@RequiredArgsConstructor, @Slf4j) -->
         <dependency>
             <groupId>org.projectlombok</groupId>

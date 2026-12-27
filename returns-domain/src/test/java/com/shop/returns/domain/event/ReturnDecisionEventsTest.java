@@ -23,7 +23,7 @@ class ReturnDecisionEventsTest {
     private static ReturnRequest requested() {
         return new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
                 List.of(new ReturnLine(new ProductId("sku-1"), 1, ReturnReason.DAMAGED)),
-                ReturnStatus.REQUESTED, Money.euros("9.99"), null, NOW.minusSeconds(60), 1L);
+                ReturnStatus.REQUESTED, Money.euros("9.99"), null, null, NOW.minusSeconds(60), 1L);
     }
 
     @Test
@@ -82,6 +82,7 @@ class ReturnDecisionEventsTest {
             case ReturnRequested requestedEvent -> "requested";
             case ReturnApproved approvedEvent -> "approved";
             case ReturnRejected rejectedEvent -> "rejected";
+            case ReturnRefunded refundedEvent -> "refunded";
         };
 
         assertThat(kind).isEqualTo("approved");

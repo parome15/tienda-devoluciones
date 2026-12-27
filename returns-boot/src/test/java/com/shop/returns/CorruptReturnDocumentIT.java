@@ -51,7 +51,7 @@ import reactor.test.StepVerifier;
 @AutoConfigureWebTestClient
 @Testcontainers(disabledWithoutDocker = false)
 @Import(RequestReturnIT.FixedClockConfiguration.class)
-class CorruptReturnDocumentIT {
+class CorruptReturnDocumentIT extends KafkaContainerSupport {
 
     private static final Instant NOW = RequestReturnIT.NOW;
     private static final ProductId TSHIRT = new ProductId("sku-tshirt-m");
@@ -76,7 +76,7 @@ class CorruptReturnDocumentIT {
     private ReturnRequest givenRequestedReturn(String orderId, Instant requestedAt) {
         ReturnRequest returnRequest = new ReturnRequest(ReturnId.newId(), new OrderId(orderId),
                 List.of(new ReturnLine(TSHIRT, 1, ReturnReason.DAMAGED)), ReturnStatus.REQUESTED,
-                Money.euros("9.99"), null, requestedAt, null);
+                Money.euros("9.99"), null, null, requestedAt, null);
         StepVerifier.create(returnRepository.save(returnRequest)).expectNextCount(1).verifyComplete();
         return returnRequest;
     }

@@ -10,6 +10,7 @@ import com.shop.returns.application.approve.ApproveReturnCommandHandler;
 import com.shop.returns.application.query.GetReturnQuery;
 import com.shop.returns.application.query.GetReturnQueryHandler;
 import com.shop.returns.application.reject.RejectReturnCommand;
+import com.shop.returns.application.refund.RefundReturnCommandHandler;
 import com.shop.returns.application.reject.RejectReturnCommandHandler;
 import com.shop.returns.application.request.RequestReturnCommandHandler;
 import com.shop.returns.application.view.ReturnView;
@@ -63,6 +64,8 @@ class ReturnDecisionControllerTest {
     @Mock
     RejectReturnCommandHandler rejectHandler;
     @Mock
+    RefundReturnCommandHandler refundHandler;
+    @Mock
     GetReturnQueryHandler getReturnHandler;
 
     @Captor
@@ -74,7 +77,8 @@ class ReturnDecisionControllerTest {
     void setUp() {
         client = WebTestClient
                 .bindToController(new ReturnController(
-                        requestHandler, approveHandler, rejectHandler, getReturnHandler, new ReturnRestMapper()))
+                        requestHandler, approveHandler, rejectHandler, refundHandler, getReturnHandler,
+                        new ReturnRestMapper()))
                 .controllerAdvice(new ApiExceptionHandler())
                 .build();
     }
@@ -84,7 +88,7 @@ class ReturnDecisionControllerTest {
     private static ReturnView view(ReturnStatus status, String rejectionReason) {
         return new ReturnView(RETURN_ID, new OrderId("order-1001"), status,
                 List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.90"), rejectionReason, NOW);
+                Money.euros("59.90"), rejectionReason, null, NOW);
     }
 
     private WebTestClient.ResponseSpec approve(String id) {

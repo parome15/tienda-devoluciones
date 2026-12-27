@@ -27,7 +27,10 @@ class ReturnRequestTransitionsTest {
 
     private static ReturnRequest inStatus(ReturnStatus status) {
         String reason = status == ReturnStatus.REJECTED ? "Producto usado" : null;
-        return new ReturnRequest(ID, ORDER_ID, LINES, status, AMOUNT, reason, REQUESTED_AT, 3L);
+        RefundReceipt receipt = status == ReturnStatus.REFUNDED
+                ? new RefundReceipt(PaymentMethod.CARD, "rf_test", REQUESTED_AT.plusSeconds(60))
+                : null;
+        return new ReturnRequest(ID, ORDER_ID, LINES, status, AMOUNT, reason, receipt, REQUESTED_AT, 3L);
     }
 
     private static ReturnRequest requested() {
@@ -177,7 +180,7 @@ class ReturnRequestTransitionsTest {
     @Test
     void rejected_return_built_directly_with_a_non_breaking_space_reason_is_not_allowed() {
         assertThatIllegalArgumentException().isThrownBy(() -> new ReturnRequest(
-                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, "\u00A0\u202F", REQUESTED_AT, 0L));
+                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, "\u00A0\u202F", null, REQUESTED_AT, 0L));
     }
 
     @Test
@@ -219,13 +222,13 @@ class ReturnRequestTransitionsTest {
     @Test
     void rejected_return_without_reason_is_not_allowed() {
         assertThatIllegalArgumentException().isThrownBy(() -> new ReturnRequest(
-                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, null, REQUESTED_AT, 0L));
+                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, null, null, REQUESTED_AT, 0L));
     }
 
     @Test
     void rejected_return_with_a_blank_reason_is_not_allowed() {
         assertThatIllegalArgumentException().isThrownBy(() -> new ReturnRequest(
-                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, "\u2003", REQUESTED_AT, 0L));
+                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, "\u2003", null, REQUESTED_AT, 0L));
     }
 
     @Test
@@ -233,13 +236,13 @@ class ReturnRequestTransitionsTest {
         String reason = "a".repeat(501);
 
         assertThatIllegalArgumentException().isThrownBy(() -> new ReturnRequest(
-                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, reason, REQUESTED_AT, 0L));
+                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, reason, null, REQUESTED_AT, 0L));
     }
 
     @Test
     void rejected_return_built_directly_strips_its_reason() {
         ReturnRequest rejected = new ReturnRequest(
-                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, " Producto usado ", REQUESTED_AT, 0L);
+                ID, ORDER_ID, LINES, ReturnStatus.REJECTED, AMOUNT, " Producto usado ", null, REQUESTED_AT, 0L);
 
         assertThat(rejected.rejectionReason()).isEqualTo("Producto usado");
     }
@@ -248,7 +251,7 @@ class ReturnRequestTransitionsTest {
     @EnumSource(value = ReturnStatus.class, names = {"REQUESTED", "APPROVED", "REFUNDED"})
     void only_a_rejected_return_can_have_a_reason(ReturnStatus status) {
         assertThatIllegalArgumentException().isThrownBy(() -> new ReturnRequest(
-                ID, ORDER_ID, LINES, status, AMOUNT, "Producto usado", REQUESTED_AT, 0L));
+                ID, ORDER_ID, LINES, status, AMOUNT, "Producto usado", null, REQUESTED_AT, 0L));
     }
 
     @ParameterizedTest

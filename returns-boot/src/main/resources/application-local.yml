@@ -1,3 +1,14 @@
 # Perfil "local": configuración para desarrollar en tu ordenador.
-# Con este perfil se cargan los pedidos de ejemplo (SampleOrdersLoader).
-# En las próximas etapas irá aquí el simulador del proveedor de pagos.
+# Con este perfil se cargan los pedidos de ejemplo (SampleOrdersLoader) y se activa el
+# simulador del proveedor de pagos (PaymentSimulatorController).
+
+payments:
+  # La aplicación se llama a sí misma por HTTP: el simulador vive en el mismo servidor
+  base-url: http://localhost:${SERVER_PORT:8080}
+  simulator:
+    enabled: true
+    # NONE (funciona), ERROR (responde 500) o SLOW (tarda más que payments.timeout).
+    # Se puede cambiar sin reiniciar con PUT /simulator/payments/failure-mode {"mode": "ERROR"}
+    failure-mode: NONE
+    # Lo que tarda en modo SLOW; tiene que ser más que payments.timeout
+    slow-delay: 5s

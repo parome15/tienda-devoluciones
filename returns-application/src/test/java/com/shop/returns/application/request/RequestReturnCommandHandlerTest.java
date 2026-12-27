@@ -35,6 +35,7 @@ import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.shop.returns.application.event.ReturnEventPublisher;
 import org.springframework.context.ApplicationEventPublisher;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -66,7 +67,8 @@ class RequestReturnCommandHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new RequestReturnCommandHandler(
-                orderRepository, returnRepository, List.of(firstValidator, secondValidator), eventPublisher, CLOCK);
+                orderRepository, returnRepository, List.of(firstValidator, secondValidator),
+                new ReturnEventPublisher(eventPublisher), CLOCK);
     }
 
     private void givenOrderExistsAndRulesPass(RequestReturnCommand command) {
@@ -77,7 +79,7 @@ class RequestReturnCommandHandlerTest {
         given(returnRepository.save(any())).willAnswer(invocation -> {
             ReturnRequest toSave = invocation.getArgument(0);
             return Mono.just(new ReturnRequest(toSave.id(), toSave.orderId(), toSave.lines(), toSave.status(),
-                    toSave.refundAmount(), toSave.rejectionReason(), toSave.requestedAt(), 0L));
+                    toSave.refundAmount(), toSave.rejectionReason(), toSave.refund(), toSave.requestedAt(), 0L));
         });
     }
 

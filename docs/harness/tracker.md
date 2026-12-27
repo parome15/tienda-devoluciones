@@ -165,3 +165,43 @@ Un hecho `suspected` o `unproven` nunca se usa como si fuera `confirmed`.
   - B12. Tres comentarios de tests siguen hablando de `isBlank()`.
   - B13. Orden de imports en `CorruptReturnDocumentIT`.
 - **Cierre:** nota `docs/aprendizaje/02-aprobar-rechazar-y-consultas.md` con 5 preguntas de repaso (B9 resuelto). Commit, fusión en `main` y push: pendientes de la decisión de Pau.
+
+## Etapa 3 · Reembolso
+
+| Hecho | Estado | Evidencia |
+|---|---|---|
+| La spec de la etapa 3 está aprobada | `confirmed` | Pau: "Apruebo la spec" (2026-12-27), en esta sesión |
+| En `main` (`1017837`) no había nada de Kafka ni del cliente de pagos | `confirmed` | `git ls-files` y `grep` de `kafka`, `stream`, `resilience` y `webclient`: solo `docker-compose.yml`, los POM y `ContainersSmokeIT` |
+| Spring Cloud 2026.0.1 es compatible con Spring Boot 4.2.1 | `confirmed` | El POM de `spring-cloud-dependencies:2026.0.1` declara `spring-boot.version` 4.2.1 (lo leyó el `implementer`); el proyecto compila con el binder de Kafka |
+| El código de producción de la etapa 3 compila y los 282 unitarios anteriores siguen en verde | `confirmed` | `.\mvnw.cmd -q test` → `EXIT=0` (repetido por el orquestador); suma de `tests` en los `TEST-*.xml` de Surefire: 282, 0 fallos |
+| El binder de Kafka no toma el broker de `@ServiceConnection`: hace falta `spring.kafka.bootstrap-servers` | `suspected` | El `implementer` lo deduce del bytecode de `KafkaBinderConfigurationProperties` |
+| Los IT anteriores fallarán si no levantan Kafka (el envío es `sync: true`) | `suspected` | Razonamiento del `implementer`; sin ejecutar |
+| El binder de Kafka no toma el broker de `@ServiceConnection`; con `spring.kafka.bootstrap-servers` en `@DynamicPropertySource`, sí | `confirmed` | IT temporal del `tester`: el `AdminClient` iba al contenedor y el `producer-1` a `localhost:9092` (`sent=false` en 41 s); con la propiedad, los IT reciben los mensajes |
+| Sin Kafka en los IT, los de las etapas 1 y 2 fallan | `confirmed` | `clean verify` antes de tocar los tests: Failsafe 83, 14 errores (`Timeout on blocking read for 5000000000 NANOSECONDS`). Con `KafkaContainerSupport`, pasan |
+| Tests de la etapa 3, vuelta 1: Surefire 450/0/0 y Failsafe 125 con 1 fallo (`KafkaDownIT`) | `confirmed` | `.\mvnw.cmd -q clean verify` del `tester` → salida 1; el orquestador sumó los `*.txt`: surefire 450/0/0, failsafe 125/1/0 |
+| Con Kafka caído, `POST /returns` responde 201 pero tarda 60 s (el `AdminClient` del binder no está acotado) | `confirmed` | `KafkaDownIT`: `Expecting actual: 1M0.2287182S` (límite 15 s). En el log, el aprovisionamiento del topic reintenta ~60 s. Fallo del código de producción → al `implementer` |
+| El `tester` no tocó `src/main` ni los POM | `confirmed` | `find returns-*/src/main returns-*/pom.xml pom.xml -newer KafkaContainerSupport.java` → ningún fichero |
+| Los tests delicados se han visto fallar | `confirmed` | Mutaciones del `tester`: no reintentar un 4xx (`Expected size: 3 but was: 1`), circuito abierto (`Expected size: 6 but was: 5`), idempotencia, clave de Kafka en unitario e IT, orden de los pasos, invariante de `refund`, 503 sin mensaje interno, el simulador paga una vez (`expected: 2 but was: 1`) |
+| Con Kafka caído, `POST /returns` responde en ~3 s (antes 60 s) | `confirmed` | `implementer`, vuelta 1: `binder.configuration` con `default.api.timeout.ms` 3000 y `request.timeout.ms` 2000, y `binding-retry-interval` 5. `KafkaDownIT` en verde (`Tests run: 1, Failures: 0`); en su log, de `12:51:24.735` a `12:51:28.035` |
+| Cuando Kafka vuelve, los eventos siguientes llegan a `returns.events` | `confirmed` | Prueba manual del `implementer` con contenedores temporales: tras arrancar Kafka, el reintento crea el binding y `kafka-dump-log.sh` muestra el `ReturnApproved` con la clave del returnId. El `ReturnRequested` enviado con Kafka caído se perdió (Outbox) |
+| Toda la etapa en verde tras la vuelta 1 del `implementer` | `confirmed` | `.\mvnw.cmd -q clean verify` → `EXIT=0`; el orquestador sumó los informes: surefire 450/0/0 y failsafe 125/0/0 |
+| El `implementer` no tocó `src/test` en la vuelta 1 | `confirmed` | `find returns-*/src/test -type f -newer docs/harness/tracker.md` (escrito justo antes de pasarle el fallo) → ningún fichero |
+| La API de la etapa 3 funciona a mano con el perfil `local` | `confirmed` | `docker compose up -d --wait`, `install -DskipTests "-DskipITs"` y `spring-boot:run` con `local`: "Cargados 4 pedidos de ejemplo". `POST /returns` (camiseta de `order-1001`) → 201; `approve` → 200; `refund` → 200 `REFUNDED` con `refund.reference` `rf_…` en 164 ms; otra vez → 409 `INVALID_TRANSITION` con `currentStatus: REFUNDED`; en `returns.events`, `ReturnRequested`, `ReturnApproved` y `ReturnRefunded` en orden con la clave del returnId (`kafka-console-consumer.sh`). Simulador en `ERROR` sobre una aprobada de la etapa 2: 503 en 437 ms, 216 ms y 16 ms; log `CLOSED -> OPEN`; sigue `APPROVED`. `NONE` y 11 s: `OPEN -> HALF_OPEN` y 200 `REFUNDED`. `/actuator/metrics/payments.refund`: `COUNT` 5, 3 con `outcome:failure`. Simulador directo: misma clave dos veces → mismo `refundId` y log "no se paga otra vez"; sin clave → 400. Después, aplicación parada (puerto 8080 libre) y `docker compose stop` |
+| En MongoDB local, `order-1001` ya no tiene unidades libres de camisetas ni de zapatillas | `confirmed` | A mano: `POST /returns` → 422 `QUANTITY_EXCEEDED` ("ya hay 3 en otras devoluciones"). Son datos de las etapas anteriores; la prueba del circuito usó una devolución `APPROVED` que ya existía |
+| `clean verify` final de la etapa 3 en verde | `confirmed` | `.\mvnw.cmd -q clean verify` lanzado por el orquestador → `EXIT=0`; informes de las 13:07: surefire 450/0/0 y failsafe 125/0/0 |
+
+### Revisión del `reviewer` (etapa 3)
+
+- **Vuelta 1:** `APROBADO`, con 0 ALTA, 0 MEDIA y 10 BAJA. El orquestador comprobó B1 y B4 en el código.
+- **Pendientes BAJA de la etapa 3** (no bloquean):
+  - B1. Un 200 del proveedor con un `refundId` vacío o de 5 000 caracteres cuenta como `success` en `payments.refund` y en el circuito, aunque el cliente recibe 503: la validación está en `CardRefundStrategy`, fuera del decorador (`confirmed` leyendo `PaymentProviderMetricsDecorator.java:43` y `CardRefundStrategy.java:42-47`).
+  - B2. Las llamadas canceladas no se miden (no hay `doOnCancel`).
+  - B3. El tope de 10 000 claves del simulador no es exacto con concurrencia, y la `Idempotency-Key` no tiene límite de longitud y se escribe en el log tal cual.
+  - B4. `failure-rate-threshold: NaN` pasa la validación (`confirmed` leyendo `PaymentProviderProperties.java:61`: las dos comparaciones con `NaN` dan `false`).
+  - B5. `RefundReceipt` usa `isBlank()`: acepta referencias de U+200B o U+00A0 y caracteres de control.
+  - B6. Con el circuito abierto, cada 503 escribe un `warn` con la traza completa.
+  - B7. `.then()` sobra en `ReturnEventPublisher`, y el resto de la cadena sigue en `boundedElastic`.
+  - B8. `PROVIDER_SECRET` en `ReturnRefundControllerTest` imita una clave de Stripe (`sk_live_…`).
+  - B9. `KafkaDownIT` no comprueba que el `log.error` lleve el id de la devolución (sí lo hace el unitario del listener).
+  - B10. Sin test de un documento `REFUNDED` sin `refund` o con un `refund.method` desconocido.
+- **Cierre:** nota `docs/aprendizaje/03-reembolso.md` con 5 preguntas de repaso. Commit, fusión en `main` y push: pendientes de la decisión de Pau.

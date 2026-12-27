@@ -47,7 +47,7 @@ class OrderReturnsControllerTest {
     private static ReturnView view(ReturnStatus status, String rejectionReason, Instant requestedAt) {
         return new ReturnView(ReturnId.newId(), ORDER_ID, status,
                 List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 1, ReturnReason.DAMAGED)),
-                Money.euros("9.99"), rejectionReason, requestedAt);
+                Money.euros("9.99"), rejectionReason, null, requestedAt);
     }
 
     @Test

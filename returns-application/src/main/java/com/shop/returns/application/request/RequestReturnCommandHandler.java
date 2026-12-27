@@ -1,5 +1,6 @@
 package com.shop.returns.application.request;
 
+import com.shop.returns.application.event.ReturnEventPublisher;
 import com.shop.returns.application.request.validation.ReturnRequestValidator;
 import com.shop.returns.application.view.ReturnView;
 import com.shop.returns.domain.event.ReturnRequested;
@@ -13,7 +14,6 @@ import java.time.Clock;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
@@ -23,7 +23,7 @@ import reactor.core.publisher.Mono;
  *   <li>carga el pedido (si no existe, {@link OrderNotFoundException}: R1);</li>
  *   <li>pasa la cadena de validadores R2–R6, que corta en el primer fallo;</li>
  *   <li>crea la devolución en {@code REQUESTED} con su importe y la guarda;</li>
- *   <li>publica {@link ReturnRequested} (patrón Observer);</li>
+ *   <li>publica {@link ReturnRequested} (patrón Observer), encadenado después del {@code save};</li>
  *   <li>devuelve un {@link ReturnView}.</li>
  * </ol>
  */
@@ -36,7 +36,7 @@ public class RequestReturnCommandHandler {
     private final ReturnRepositoryPort returnRepository;
     /** Spring los inyecta ordenados por su {@code @Order}. */
     private final List<ReturnRequestValidator> validators;
-    private final ApplicationEventPublisher eventPublisher;
+    private final ReturnEventPublisher eventPublisher;
     private final Clock clock;
 
     public Mono<ReturnView> handle(RequestReturnCommand command) {
@@ -46,7 +46,7 @@ public class RequestReturnCommandHandler {
                         .then(Mono.fromCallable(() -> ReturnRequest.request(
                                 ReturnId.newId(), order, command.lines(), clock.instant()))))
                 .flatMap(returnRepository::save)
-                .doOnNext(this::publishReturnRequested)
+                .flatMap(this::publishReturnRequested)
                 .map(ReturnView::from);
     }
 
@@ -59,8 +59,10 @@ public class RequestReturnCommandHandler {
         return chain;
     }
 
-    private void publishReturnRequested(ReturnRequest saved) {
-        eventPublisher.publishEvent(ReturnRequested.of(saved, clock.instant()));
-        log.info("Devolución {} solicitada para el pedido {}", saved.id(), saved.orderId());
+    private Mono<ReturnRequest> publishReturnRequested(ReturnRequest saved) {
+        return eventPublisher.publish(ReturnRequested.of(saved, clock.instant()))
+                .doOnSuccess(ignored -> log.info(
+                        "Devolución {} solicitada para el pedido {}", saved.id(), saved.orderId()))
+                .thenReturn(saved);
     }
 }

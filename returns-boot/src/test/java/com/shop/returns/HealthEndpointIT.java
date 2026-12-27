@@ -16,11 +16,12 @@ import org.testcontainers.mongodb.MongoDBContainer;
  * <p>Era {@code HealthEndpointTest}, pero desde la etapa 1 el contexto necesita MongoDB (y su
  * indicador de salud forma parte de {@code /actuator/health}). Un {@code *Test} de la fase
  * {@code test} no debe necesitar Docker, así que ahora es un IT con MongoDB de Testcontainers.
+ * Desde la etapa 3 también necesita Kafka ({@link KafkaContainerSupport}).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient
 @Testcontainers(disabledWithoutDocker = false)
-class HealthEndpointIT {
+class HealthEndpointIT extends KafkaContainerSupport {
 
     @Container
     @ServiceConnection

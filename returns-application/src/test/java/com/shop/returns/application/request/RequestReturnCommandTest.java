@@ -69,7 +69,7 @@ class RequestReturnCommandTest {
     @Test
     void view_is_a_copy_of_the_return_without_version() {
         ReturnRequest request = new ReturnRequest(ReturnId.newId(), ORDER_ID, List.of(line(SHOES, 1)),
-                ReturnStatus.REQUESTED, Money.euros("59.90"), null, TestData.NOW, 4L);
+                ReturnStatus.REQUESTED, Money.euros("59.90"), null, null, TestData.NOW, 4L);
 
         ReturnView view = ReturnView.from(request);
 

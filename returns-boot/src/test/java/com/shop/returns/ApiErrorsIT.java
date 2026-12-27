@@ -32,7 +32,7 @@ import reactor.core.publisher.Mono;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient
 @Testcontainers(disabledWithoutDocker = false)
-class ApiErrorsIT {
+class ApiErrorsIT extends KafkaContainerSupport {
 
     private static final String SECRET = "mongodb://admin:s3cr3t@10.0.0.7:27017";
 

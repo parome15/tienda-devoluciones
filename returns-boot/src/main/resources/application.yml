@@ -9,6 +9,42 @@ spring:
     mongodb:
       # Crea al arrancar los índices declarados con @Indexed (returns.orderId)
       auto-index-creation: true
+  kafka:
+    # El broker sale de la variable de entorno KAFKA_BOOTSTRAP_SERVERS; por defecto, el Kafka de
+    # docker-compose. El binder de Spring Cloud Stream toma de aquí la dirección del broker.
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  cloud:
+    stream:
+      # Si no se puede crear el binding de salida (por ejemplo, Kafka caído al primer envío), Spring
+      # Cloud Stream lo vuelve a intentar cada tantos segundos (por defecto 30). Con 5, en cuanto
+      # Kafka vuelve los eventos siguientes salen enseguida.
+      binding-retry-interval: 5
+      bindings:
+        # Binding de salida que usa ReturnEventKafkaListener con StreamBridge
+        returnEvents:
+          destination: returns.events
+          content-type: application/json
+      kafka:
+        binder:
+          # El binder usa un AdminClient para comprobar o crear el topic la primera vez que envía.
+          # Sin esto, con Kafka caído espera default.api.timeout.ms (60 s por defecto) y la
+          # petición HTTP espera con él. El binder pasa al AdminClient las claves de aquí que son
+          # de admin (y al productor las que son de productor, aunque producer-properties manda).
+          configuration:
+            "[default.api.timeout.ms]": 3000
+            "[request.timeout.ms]": 2000
+          producer-properties:
+            # Un Kafka caído no deja hilos colgados: como mucho unos segundos esperando
+            # los metadatos del topic o la confirmación del broker.
+            "[max.block.ms]": 3000
+            "[request.timeout.ms]": 3000
+            "[delivery.timeout.ms]": 5000
+        bindings:
+          returnEvents:
+            producer:
+              # Espera la confirmación de Kafka: si el envío falla, el listener lo ve y lo
+              # registra con log.error (si no, el fallo quedaría en un hilo del productor).
+              sync: true
 
 server:
   # Se puede cambiar con la variable de entorno SERVER_PORT si el 8080 está ocupado
@@ -18,10 +54,26 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # metrics, para ver el timer payments.refund en /actuator/metrics/payments.refund
+        include: health,info,metrics
 
 returns:
   # Categorías de producto que no se pueden devolver (regla R4)
   excluded-categories:
     - HYGIENE
     - DIGITAL
+
+# Cliente del proveedor de pagos. Se valida al arrancar: nada de valores cero o negativos.
+payments:
+  base-url: ${PAYMENTS_BASE_URL:http://localhost:8080}
+  # Tiempo máximo de cada intento
+  timeout: 2s
+  retry:
+    # Intentos en total, contando el primero
+    max-attempts: 3
+    wait-duration: 200ms
+  circuit-breaker:
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    failure-rate-threshold: 50
+    wait-duration-in-open-state: 10s

@@ -7,6 +7,7 @@ import static org.mockito.BDDMockito.then;
 
 import com.shop.returns.application.approve.ApproveReturnCommandHandler;
 import com.shop.returns.application.query.GetReturnQueryHandler;
+import com.shop.returns.application.refund.RefundReturnCommandHandler;
 import com.shop.returns.application.reject.RejectReturnCommandHandler;
 import com.shop.returns.application.request.RequestReturnCommand;
 import com.shop.returns.application.request.RequestReturnCommandHandler;
@@ -57,6 +58,8 @@ class ReturnControllerTest {
     @Mock
     RejectReturnCommandHandler rejectHandler;
     @Mock
+    RefundReturnCommandHandler refundHandler;
+    @Mock
     GetReturnQueryHandler getReturnHandler;
 
     WebTestClient client;
@@ -65,7 +68,7 @@ class ReturnControllerTest {
     void setUp() {
         client = WebTestClient
                 .bindToController(new ReturnController(
-                        handler, approveHandler, rejectHandler, getReturnHandler, new ReturnRestMapper()))
+                        handler, approveHandler, rejectHandler, refundHandler, getReturnHandler, new ReturnRestMapper()))
                 .controllerAdvice(new ApiExceptionHandler())
                 .build();
     }
@@ -86,7 +89,7 @@ class ReturnControllerTest {
         given(handler.handle(any())).willAnswer(invocation -> {
             RequestReturnCommand command = invocation.getArgument(0);
             return Mono.just(new ReturnView(ReturnId.newId(), command.orderId(), ReturnStatus.REQUESTED,
-                    command.lines(), Money.euros("59.9"), null, NOW));
+                    command.lines(), Money.euros("59.9"), null, null, NOW));
         });
     }
 
@@ -108,7 +111,7 @@ class ReturnControllerTest {
         ReturnId id = ReturnId.of("3f0c8a52-6d0b-4c6e-9a4e-2f1b7f5d9a10");
         given(handler.handle(any())).willReturn(Mono.just(new ReturnView(id, new OrderId("order-1001"),
                 ReturnStatus.REQUESTED, List.of(new ReturnLine(new ProductId("sku-shoes-42"), 1, ReturnReason.DAMAGED)),
-                Money.euros("59.90"), null, NOW)));
+                Money.euros("59.90"), null, null, NOW)));
 
         post(request("\"order-1001\"", VALID_LINE))
                 .expectStatus().isCreated()

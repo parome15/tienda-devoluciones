@@ -3,6 +3,7 @@ package com.shop.returns.api.rest;
 import com.shop.returns.domain.exception.ConcurrentReturnUpdateException;
 import com.shop.returns.domain.exception.InvalidReturnTransitionException;
 import com.shop.returns.domain.exception.OrderNotFoundException;
+import com.shop.returns.domain.exception.PaymentProviderUnavailableException;
 import com.shop.returns.domain.exception.ReturnNotFoundException;
 import com.shop.returns.domain.exception.ReturnRuleViolationException;
 import java.util.List;
@@ -35,6 +36,8 @@ import reactor.core.publisher.Mono;
  *   <li>{@link InvalidReturnTransitionException} → 409 con {@code conflict: INVALID_TRANSITION}
  *       y {@code currentStatus};</li>
  *   <li>{@link ConcurrentReturnUpdateException} → 409 con {@code conflict: VERSION_CONFLICT};</li>
+ *   <li>{@link PaymentProviderUnavailableException} → 503 "Proveedor de pagos no disponible",
+ *       sin el mensaje interno;</li>
  *   <li>cualquier otra excepción → 500 "Error interno", sin el mensaje interno.</li>
  * </ul>
  */
@@ -48,6 +51,10 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     static final String CURRENT_STATUS_PROPERTY = "currentStatus";
     static final String INVALID_TRANSITION = "INVALID_TRANSITION";
     static final String VERSION_CONFLICT = "VERSION_CONFLICT";
+    static final String PAYMENT_PROVIDER_UNAVAILABLE_TITLE = "Proveedor de pagos no disponible";
+    static final String PAYMENT_PROVIDER_UNAVAILABLE_DETAIL =
+            "No se ha podido hacer el reembolso porque el proveedor de pagos no está disponible. "
+                    + "La devolución sigue aprobada: inténtalo de nuevo más tarde.";
     static final String INTERNAL_ERROR_DETAIL =
             "Se ha producido un error inesperado. Inténtalo de nuevo más tarde.";
 
@@ -97,6 +104,20 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setTitle("Conflicto de versión");
         problem.setProperty(CONFLICT_PROPERTY, VERSION_CONFLICT);
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
+    }
+
+    /**
+     * F6: el proveedor de pagos no está disponible. Al cliente se le dice que reintente más tarde,
+     * <b>sin</b> el mensaje interno ni la causa (podrían revelar detalles del proveedor); eso queda
+     * en el log, con la traza, para investigarlo.
+     */
+    @ExceptionHandler(PaymentProviderUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handlePaymentProviderUnavailable(PaymentProviderUnavailableException ex) {
+        log.warn("Proveedor de pagos no disponible para la devolución {}", ex.returnId(), ex);
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.SERVICE_UNAVAILABLE, PAYMENT_PROVIDER_UNAVAILABLE_DETAIL);
+        problem.setTitle(PAYMENT_PROVIDER_UNAVAILABLE_TITLE);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(problem);
     }
 
     /**

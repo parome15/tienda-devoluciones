@@ -70,11 +70,11 @@ class ReturnRequestTest {
         List<ReturnLine> lines = List.of(new ReturnLine(TSHIRT, 1, ReturnReason.DAMAGED));
 
         assertThatNullPointerException().isThrownBy(() -> new ReturnRequest(ReturnId.newId(), ORDER.id(), lines,
-                null, Money.euros("9.99"), null, NOW, null));
+                null, Money.euros("9.99"), null, null, NOW, null));
         assertThatNullPointerException().isThrownBy(() -> new ReturnRequest(ReturnId.newId(), ORDER.id(), lines,
-                ReturnStatus.REQUESTED, null, null, NOW, null));
+                ReturnStatus.REQUESTED, null, null, null, NOW, null));
         assertThatNullPointerException().isThrownBy(() -> new ReturnRequest(ReturnId.newId(), ORDER.id(), lines,
-                ReturnStatus.REQUESTED, Money.euros("9.99"), null, null, null));
+                ReturnStatus.REQUESTED, Money.euros("9.99"), null, null, null, null));
     }
 
     @Test

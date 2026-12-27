@@ -25,7 +25,7 @@ class ReturnRequestedTest {
     void event_copies_id_order_and_amount_of_the_return() {
         ReturnRequest request = new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
                 List.of(new ReturnLine(new ProductId("sku-1"), 1, ReturnReason.DAMAGED)),
-                ReturnStatus.REQUESTED, Money.euros("9.99"), null, NOW, 0L);
+                ReturnStatus.REQUESTED, Money.euros("9.99"), null, null, NOW, 0L);
 
         ReturnRequested event = ReturnRequested.of(request, NOW);
 

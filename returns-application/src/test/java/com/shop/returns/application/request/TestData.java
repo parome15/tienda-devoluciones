@@ -7,6 +7,7 @@ import com.shop.returns.domain.model.OrderLine;
 import com.shop.returns.domain.model.OrderStatus;
 import com.shop.returns.domain.model.PaymentMethod;
 import com.shop.returns.domain.model.ProductId;
+import com.shop.returns.domain.model.RefundReceipt;
 import com.shop.returns.domain.model.ReturnId;
 import com.shop.returns.domain.model.ReturnLine;
 import com.shop.returns.domain.model.ReturnReason;
@@ -66,18 +67,26 @@ public final class TestData {
     /** Una devolución guardada (con versión 3), en el estado que se pida: para aprobar, rechazar y consultar. */
     public static ReturnRequest storedReturn(ReturnStatus status) {
         return new ReturnRequest(ReturnId.newId(), ORDER_ID, List.of(line(TSHIRT, 2)), status, Money.euros("19.98"),
-                status == ReturnStatus.REJECTED ? "Producto usado" : null, NOW.minusSeconds(3600), 3L);
+                status == ReturnStatus.REJECTED ? "Producto usado" : null, receiptFor(status), NOW.minusSeconds(3600), 3L);
     }
 
     /** Lo que devuelve MongoDB al guardar: lo mismo con la versión siguiente. */
     public static ReturnRequest withNextVersion(ReturnRequest toSave) {
         return new ReturnRequest(toSave.id(), toSave.orderId(), toSave.lines(), toSave.status(),
-                toSave.refundAmount(), toSave.rejectionReason(), toSave.requestedAt(), toSave.version() + 1);
+                toSave.refundAmount(), toSave.rejectionReason(), toSave.refund(), toSave.requestedAt(),
+                toSave.version() + 1);
+    }
+
+    /** El justificante que exige la invariante: solo una devolución {@code REFUNDED} lo tiene. */
+    public static RefundReceipt receiptFor(ReturnStatus status) {
+        return status == ReturnStatus.REFUNDED
+                ? new RefundReceipt(PaymentMethod.CARD, "rf_test", NOW.minusSeconds(60))
+                : null;
     }
 
     /** Una devolución anterior del pedido, en el estado que se pida. */
     public static ReturnRequest previousReturn(ReturnStatus status, ReturnLine... lines) {
         return new ReturnRequest(ReturnId.newId(), ORDER_ID, List.of(lines), status, Money.euros("1.00"),
-                status == ReturnStatus.REJECTED ? "Producto usado" : null, NOW.minusSeconds(3600), 1L);
+                status == ReturnStatus.REJECTED ? "Producto usado" : null, receiptFor(status), NOW.minusSeconds(3600), 1L);
     }
 }

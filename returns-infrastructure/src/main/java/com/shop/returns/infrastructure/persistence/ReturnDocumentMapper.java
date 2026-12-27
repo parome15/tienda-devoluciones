@@ -1,5 +1,6 @@
 package com.shop.returns.infrastructure.persistence;
 
+import com.shop.returns.domain.model.RefundReceipt;
 import com.shop.returns.domain.model.ReturnLine;
 import com.shop.returns.domain.model.ReturnRequest;
 import org.mapstruct.Mapper;
@@ -15,4 +16,9 @@ public interface ReturnDocumentMapper {
     ReturnLineDocument toDocument(ReturnLine line);
 
     ReturnLine toDomain(ReturnLineDocument document);
+
+    /** El justificante del reembolso; {@code null} si la devolución no está reembolsada. */
+    RefundReceiptDocument toDocument(RefundReceipt receipt);
+
+    RefundReceipt toDomain(RefundReceiptDocument document);
 }

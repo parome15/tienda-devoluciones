@@ -1,5 +1,6 @@
 package com.shop.returns.application.approve;
 
+import com.shop.returns.application.event.ReturnEventPublisher;
 import com.shop.returns.application.view.ReturnView;
 import com.shop.returns.domain.event.ReturnApproved;
 import com.shop.returns.domain.exception.ConcurrentReturnUpdateException;
@@ -10,7 +11,6 @@ import com.shop.returns.domain.port.ReturnRepositoryPort;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
@@ -22,7 +22,7 @@ import reactor.core.publisher.Mono;
  *       (si no se puede, {@link InvalidReturnTransitionException}: A2);</li>
  *   <li>la guarda con la versión leída (si otro la ha cambiado entre medias,
  *       {@link ConcurrentReturnUpdateException}: A3);</li>
- *   <li>publica {@link ReturnApproved}, solo si se ha guardado;</li>
+ *   <li>publica {@link ReturnApproved}, solo si se ha guardado (encadenado, sin bloquear);</li>
  *   <li>devuelve un {@link ReturnView}.</li>
  * </ol>
  */
@@ -32,7 +32,7 @@ import reactor.core.publisher.Mono;
 public class ApproveReturnCommandHandler {
 
     private final ReturnRepositoryPort returnRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final ReturnEventPublisher eventPublisher;
     private final Clock clock;
 
     public Mono<ReturnView> handle(ApproveReturnCommand command) {
@@ -40,12 +40,13 @@ public class ApproveReturnCommandHandler {
                 .switchIfEmpty(Mono.error(() -> new ReturnNotFoundException(command.returnId())))
                 .map(ReturnRequest::approve)
                 .flatMap(returnRepository::save)
-                .doOnNext(this::publishReturnApproved)
+                .flatMap(this::publishReturnApproved)
                 .map(ReturnView::from);
     }
 
-    private void publishReturnApproved(ReturnRequest saved) {
-        eventPublisher.publishEvent(ReturnApproved.of(saved, clock.instant()));
-        log.info("Devolución {} aprobada", saved.id());
+    private Mono<ReturnRequest> publishReturnApproved(ReturnRequest saved) {
+        return eventPublisher.publish(ReturnApproved.of(saved, clock.instant()))
+                .doOnSuccess(ignored -> log.info("Devolución {} aprobada", saved.id()))
+                .thenReturn(saved);
     }
 }

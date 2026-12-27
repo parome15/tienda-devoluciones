@@ -62,7 +62,7 @@ class RepositoryAdaptersTest {
     private static ReturnRequest returnRequest(ReturnStatus status) {
         return new ReturnRequest(ReturnId.newId(), new OrderId("order-1"),
                 List.of(new ReturnLine(new ProductId("sku-tshirt-m"), 1, ReturnReason.DAMAGED)),
-                status, Money.euros("9.99"), status == ReturnStatus.REJECTED ? "Producto usado" : null, NOW, null);
+                status, Money.euros("9.99"), status == ReturnStatus.REJECTED ? "Producto usado" : null, null, NOW, null);
     }
 
     @Test
@@ -101,7 +101,7 @@ class RepositoryAdaptersTest {
         given(returnMongoRepository.save(any())).willAnswer(invocation -> {
             ReturnDocument doc = invocation.getArgument(0);
             return Mono.just(new ReturnDocument(doc.id(), doc.orderId(), doc.lines(), doc.status(),
-                    doc.refundAmount(), doc.rejectionReason(), doc.requestedAt(), 0L));
+                    doc.refundAmount(), doc.rejectionReason(), doc.refund(), doc.requestedAt(), 0L));
         });
 
         StepVerifier.create(returnAdapter.save(request))

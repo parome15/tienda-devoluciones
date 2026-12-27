@@ -151,6 +151,48 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /returns/{returnId}/refund:
+    post:
+      tags: [Returns]
+      operationId: refundReturn
+      summary: Reembolsar una devolución en estado APPROVED por el método de pago del pedido
+      description: |
+        Para tarjeta llama al proveedor de pagos con Idempotency-Key = id de la devolución,
+        así que repetir la llamada nunca paga dos veces. Si el proveedor no está disponible
+        responde 503, la devolución sigue en APPROVED y se puede reintentar más tarde.
+      parameters:
+        - $ref: '#/components/parameters/ReturnId'
+      responses:
+        '200':
+          description: Devolución reembolsada, en estado REFUNDED y con refund (el justificante)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '400':
+          description: El id no es un UUID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: La devolución no existe
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: La devolución no está en APPROVED (conflict INVALID_TRANSITION) u otra petición la ha cambiado a la vez (conflict VERSION_CONFLICT)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: El proveedor de pagos no está disponible; la devolución sigue en APPROVED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /orders/{orderId}/returns:
     get:
       tags: [Orders]
@@ -253,9 +295,28 @@ components:
           type: string
           description: Motivo del rechazo; solo aparece si la devolución está rechazada
           example: El producto se ha usado
+        refund:
+          $ref: '#/components/schemas/RefundResponse'
         requestedAt:
           type: string
           format: date-time
+    RefundResponse:
+      type: object
+      description: Justificante del reembolso; solo aparece si la devolución está reembolsada
+      required: [method, reference, refundedAt]
+      properties:
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        reference:
+          type: string
+          description: Referencia del proveedor de pagos (tarjeta) o GIFT_CARD-/WALLET- seguido del id de la devolución
+          example: rf_6b1f0c2e-8d1a-4c55-9a43-0b7b2f1d9e10
+        refundedAt:
+          type: string
+          format: date-time
+    PaymentMethodCode:
+      type: string
+      enum: [CARD, GIFT_CARD, WALLET]
     ReturnLineResponse:
       type: object
       required: [productId, quantity, reason]

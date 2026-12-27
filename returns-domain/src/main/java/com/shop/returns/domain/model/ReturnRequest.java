@@ -9,9 +9,11 @@ import java.util.Set;
 
 /**
  * Una solicitud de devolución. Es inmutable: cada cambio de estado ({@link #approve()},
- * {@link #reject(String)}) devuelve un {@code ReturnRequest} nuevo y deja el original igual.
+ * {@link #reject(String)}, {@link #refund(RefundReceipt)}) devuelve un {@code ReturnRequest}
+ * nuevo y deja el original igual.
  *
  * @param rejectionReason motivo del rechazo; obligatorio si está {@code REJECTED} y {@code null} en otro estado
+ * @param refund          justificante del reembolso; obligatorio si está {@code REFUNDED} y {@code null} en otro estado
  * @param version         versión para el bloqueo optimista; {@code null} si aún no se ha guardado
  */
 public record ReturnRequest(
@@ -21,6 +23,7 @@ public record ReturnRequest(
         ReturnStatus status,
         Money refundAmount,
         String rejectionReason,
+        RefundReceipt refund,
         Instant requestedAt,
         Long version) {
 
@@ -46,6 +49,21 @@ public record ReturnRequest(
             }
         }
         rejectionReason = checkRejectionReason(status, rejectionReason);
+        checkRefund(status, refund);
+    }
+
+    /**
+     * Invariante del justificante del reembolso (como la del motivo de rechazo): obligatorio si
+     * el estado es {@code REFUNDED} y {@code null} en cualquier otro estado.
+     */
+    private static void checkRefund(ReturnStatus status, RefundReceipt refund) {
+        if (status == ReturnStatus.REFUNDED && refund == null) {
+            throw new IllegalArgumentException("Una devolución reembolsada necesita el justificante del reembolso");
+        }
+        if (status != ReturnStatus.REFUNDED && refund != null) {
+            throw new IllegalArgumentException(
+                    "Solo una devolución reembolsada puede tener justificante de reembolso (estado " + status + ")");
+        }
     }
 
     /**
@@ -127,7 +145,7 @@ public record ReturnRequest(
     public static ReturnRequest request(ReturnId id, Order order, List<ReturnLine> lines, Instant requestedAt) {
         Objects.requireNonNull(order, "El pedido es obligatorio");
         Money refundAmount = order.refundFor(lines);
-        return new ReturnRequest(id, order.id(), lines, ReturnStatus.REQUESTED, refundAmount, null, requestedAt, null);
+        return new ReturnRequest(id, order.id(), lines, ReturnStatus.REQUESTED, refundAmount, null, null, requestedAt, null);
     }
 
     /**
@@ -137,8 +155,9 @@ public record ReturnRequest(
      * @throws InvalidReturnTransitionException si no está en {@code REQUESTED}
      */
     public ReturnRequest approve() {
-        requireStatusForTransition(ReturnStatus.APPROVED);
-        return withStatus(ReturnStatus.APPROVED, null);
+        requireStatus(ReturnStatus.REQUESTED, ReturnStatus.APPROVED);
+        return new ReturnRequest(
+                id, orderId, lines, ReturnStatus.APPROVED, refundAmount, null, null, requestedAt, version);
     }
 
     /**
@@ -150,19 +169,31 @@ public record ReturnRequest(
      * @throws IllegalArgumentException         si el motivo falta, está en blanco o tiene más de 500 caracteres
      */
     public ReturnRequest reject(String reason) {
-        requireStatusForTransition(ReturnStatus.REJECTED);
-        return withStatus(ReturnStatus.REJECTED, reason);
+        requireStatus(ReturnStatus.REQUESTED, ReturnStatus.REJECTED);
+        return new ReturnRequest(
+                id, orderId, lines, ReturnStatus.REJECTED, refundAmount, reason, null, requestedAt, version);
     }
 
-    /** Aprobar y rechazar solo se pueden hacer desde {@code REQUESTED}. */
-    private void requireStatusForTransition(ReturnStatus target) {
-        if (status != ReturnStatus.REQUESTED) {
+    /**
+     * Marca la devolución como reembolsada, con su justificante: {@code APPROVED → REFUNDED}.
+     * Conserva el id, las líneas, el importe, la fecha de solicitud y la {@code version} leída.
+     * {@code REFUNDED} es un estado final: reembolsar dos veces no está permitido.
+     *
+     * @throws InvalidReturnTransitionException si no está en {@code APPROVED}
+     * @throws NullPointerException             si falta el justificante
+     */
+    public ReturnRequest refund(RefundReceipt receipt) {
+        requireStatus(ReturnStatus.APPROVED, ReturnStatus.REFUNDED);
+        Objects.requireNonNull(receipt, "El justificante del reembolso es obligatorio");
+        return new ReturnRequest(
+                id, orderId, lines, ReturnStatus.REFUNDED, refundAmount, null, receipt, requestedAt, version);
+    }
+
+    /** Cada transición solo se puede hacer desde un estado de origen concreto. */
+    private void requireStatus(ReturnStatus from, ReturnStatus target) {
+        if (status != from) {
             throw new InvalidReturnTransitionException(id, status, target);
         }
-    }
-
-    private ReturnRequest withStatus(ReturnStatus newStatus, String newRejectionReason) {
-        return new ReturnRequest(id, orderId, lines, newStatus, refundAmount, newRejectionReason, requestedAt, version);
     }
 
     /** Unidades de un producto en esta devolución (0 si no lo incluye). */
