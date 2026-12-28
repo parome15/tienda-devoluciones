@@ -1,0 +1,263 @@
+### Peticiones para probar a mano el servicio de devoluciones
+#
+# Cómo usarlo (IntelliJ IDEA, sin instalar nada):
+#   1. docker compose up -d
+#   2. .\mvnw.cmd -q install -DskipTests
+#   3. .\mvnw.cmd -pl returns-boot spring-boot:run "-Dspring-boot.run.profiles=local"
+#   4. En otra terminal: .\http\nuevo-pedido.ps1
+#      (si Windows no deja ejecutar scripts: powershell -ExecutionPolicy Bypass -File .\http\nuevo-pedido.ps1)
+#      Publica en Kafka un pedido entregado nuevo (1 zapatillas y 3 camisetas, con tarjeta) y
+#      pone su id en la línea "@order" de abajo. Repítelo cuando se acaben las unidades.
+#   5. Pulsa el triángulo verde que sale a la izquierda de cada petición. La respuesta se abre abajo.
+#
+# Ve en orden: algunas peticiones guardan el id de la devolución que ha creado la anterior
+# (los bloques "> {% ... %}" del final) y las siguientes lo usan como {{returnId}}.
+#
+# Pedidos de ejemplo que carga el perfil local:
+#   order-1001  entregado hace 5 días · 1 zapatillas y 3 camisetas · tarjeta
+#   order-1002  entregado hace 45 días: fuera de plazo
+#   order-1003  sin entregar
+#   order-1004  entregado hace 2 días · cepillo de dientes (HYGIENE, categoría excluida)
+#
+# Las devoluciones se quedan guardadas en MongoDB. Cuando ya no quedan unidades libres de un
+# pedido, pedir más da 422 QUANTITY_EXCEEDED: es la regla funcionando, no un fallo. Por eso los
+# apartados 2, 3 y 6 usan el pedido nuevo de nuevo-pedido.ps1 ({{order}}), y no order-1001.
+
+@host = http://localhost:8080
+@order = order-ejecuta-nuevo-pedido-ps1
+
+###############################################################################################
+### 1. Salud de la aplicación
+###############################################################################################
+
+### 1.1 ¿Está viva? Tiene que dar {"status":"UP"}
+GET {{host}}/actuator/health
+
+###############################################################################################
+### 2. El camino feliz: solicitar → aprobar → reembolsar
+###############################################################################################
+
+### 2.1 Solicitar la devolución de 1 camiseta → 201 Created, con el id y el importe (9.99)
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "{{order}}",
+  "lines": [
+    { "productId": "sku-tshirt-m", "quantity": 1, "reason": "NO_LONGER_NEEDED" }
+  ]
+}
+
+> {%
+    client.global.set("returnId", response.body.id);
+    client.log("Devolución creada: " + response.body.id);
+%}
+
+### 2.2 Verla → 200, estado REQUESTED
+GET {{host}}/returns/{{returnId}}
+
+### 2.3 Aprobarla → 200, estado APPROVED
+POST {{host}}/returns/{{returnId}}/approve
+
+### 2.4 Aprobarla otra vez → 409: ya no está REQUESTED (transición no permitida)
+POST {{host}}/returns/{{returnId}}/approve
+
+### 2.5 Reembolsarla → 200, estado REFUNDED, con el justificante del pago (refund.reference)
+POST {{host}}/returns/{{returnId}}/refund
+
+### 2.6 Reembolsarla otra vez → 409: no se paga dos veces
+POST {{host}}/returns/{{returnId}}/refund
+
+### 2.7 Todas las devoluciones del pedido → 200, una lista
+GET {{host}}/orders/{{order}}/returns
+
+###############################################################################################
+### 3. Rechazar
+###############################################################################################
+
+### 3.1 Solicitar otra devolución, de 1 camiseta → 201
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "{{order}}",
+  "lines": [
+    { "productId": "sku-tshirt-m", "quantity": 1, "reason": "DAMAGED" }
+  ]
+}
+
+> {% client.global.set("rejectedId", response.body.id); %}
+
+### 3.2 Rechazarla con un motivo → 200, estado REJECTED y rejectionReason
+POST {{host}}/returns/{{rejectedId}}/reject
+Content-Type: application/json
+
+{ "reason": "Las fotos no muestran ningún defecto" }
+
+### 3.3 Rechazar sin motivo → 400
+POST {{host}}/returns/{{rejectedId}}/reject
+Content-Type: application/json
+
+{ "reason": "" }
+
+### 3.4 Reembolsar una rechazada → 409
+POST {{host}}/returns/{{rejectedId}}/refund
+
+###############################################################################################
+### 4. Las reglas de negocio (todas dan 422, con la regla incumplida en el campo "rule")
+###############################################################################################
+
+### 4.1 Fuera de plazo (entregado hace 45 días) → 422 RETURN_WINDOW_EXPIRED
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "order-1002",
+  "lines": [
+    { "productId": "sku-jacket-l", "quantity": 1, "reason": "WRONG_ITEM" }
+  ]
+}
+
+### 4.2 Pedido sin entregar → 422 ORDER_NOT_DELIVERED
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "order-1003",
+  "lines": [
+    { "productId": "sku-mug", "quantity": 1, "reason": "DAMAGED" }
+  ]
+}
+
+### 4.3 Categoría excluida (higiene) → 422 EXCLUDED_CATEGORY
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "order-1004",
+  "lines": [
+    { "productId": "sku-toothbrush", "quantity": 1, "reason": "NO_LONGER_NEEDED" }
+  ]
+}
+
+### 4.4 Más unidades de las compradas (el pedido nuevo tiene 3 camisetas) → 422 QUANTITY_EXCEEDED
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "{{order}}",
+  "lines": [
+    { "productId": "sku-tshirt-m", "quantity": 4, "reason": "OTHER" }
+  ]
+}
+
+###############################################################################################
+### 5. Errores de la petición (400 y 404)
+###############################################################################################
+
+### 5.1 Pedido que no existe → 404
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "order-no-existe",
+  "lines": [
+    { "productId": "sku-shoes-42", "quantity": 1, "reason": "OTHER" }
+  ]
+}
+
+### 5.2 Sin líneas → 400 (lo rechaza la validación del contrato OpenAPI)
+POST {{host}}/returns
+Content-Type: application/json
+
+{ "orderId": "order-1001", "lines": [] }
+
+### 5.3 Motivo que no existe → 400
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "order-1001",
+  "lines": [
+    { "productId": "sku-shoes-42", "quantity": 1, "reason": "ME_ABURRE" }
+  ]
+}
+
+### 5.4 Id que no es un UUID → 400
+GET {{host}}/returns/no-es-un-uuid
+
+### 5.5 Devolución que no existe → 404
+GET {{host}}/returns/00000000-0000-0000-0000-000000000000
+
+###############################################################################################
+### 6. Resiliencia: el simulador de pagos y el circuit breaker
+###############################################################################################
+# El perfil local trae un proveedor de pagos simulado. Puedes hacerlo fallar sin reiniciar.
+
+### 6.1 Poner el simulador a fallar (modos: NONE, ERROR, SLOW) → 200
+# Se queda así hasta que lo cambies o reinicies la aplicación: acuérdate del 6.5.
+PUT {{host}}/simulator/payments/failure-mode
+Content-Type: application/json
+
+{ "mode": "ERROR" }
+
+### 6.2 Solicitar las zapatillas, con tarjeta → 201
+POST {{host}}/returns
+Content-Type: application/json
+
+{
+  "orderId": "{{order}}",
+  "lines": [
+    { "productId": "sku-shoes-42", "quantity": 1, "reason": "WRONG_ITEM" }
+  ]
+}
+
+> {% client.global.set("shoesId", response.body.id); %}
+
+### 6.3 Aprobarla → 200
+POST {{host}}/returns/{{shoesId}}/approve
+
+### 6.4 Reembolsar con el proveedor fallando → 503
+# Lánzala 3 o 4 veces. Las dos primeras tardan medio segundo (cada una hace 3 intentos); entonces
+# se abre el circuito y, a partir de la tercera, falla al momento sin llamar al proveedor
+# (fíjate en el tiempo de respuesta).
+POST {{host}}/returns/{{shoesId}}/refund
+
+### 6.5 Arreglar el simulador → 200
+PUT {{host}}/simulator/payments/failure-mode
+Content-Type: application/json
+
+{ "mode": "NONE" }
+
+### 6.6 Espera unos 10 segundos (el circuito pasa a HALF_OPEN) y reembolsa → 200, REFUNDED
+POST {{host}}/returns/{{shoesId}}/refund
+
+### 6.7 Métricas del cliente de pagos (éxitos y fallos que ha contado el Decorator)
+# Da 404 hasta el primer intento de reembolso desde que arrancó la aplicación: la métrica se crea entonces.
+GET {{host}}/actuator/metrics/payments.refund
+
+###############################################################################################
+### 7. gRPC (puerto 9090)
+###############################################################################################
+# IntelliJ habla gRPC directamente. Usa la "reflection" del servidor, que solo está activada
+# en el perfil local, para saber qué métodos y mensajes hay: no hace falta el .proto.
+
+### 7.1 GetReturn de la devolución reembolsada del apartado 2 → OK
+GRPC localhost:9090/shop.returns.v1.ReturnQueryService/GetReturn
+
+{ "return_id": "{{returnId}}" }
+
+### 7.2 GetReturn de una que no existe → NOT_FOUND
+GRPC localhost:9090/shop.returns.v1.ReturnQueryService/GetReturn
+
+{ "return_id": "00000000-0000-0000-0000-000000000000" }
+
+### 7.3 GetReturn con un id que no es un UUID → INVALID_ARGUMENT
+GRPC localhost:9090/shop.returns.v1.ReturnQueryService/GetReturn
+
+{ "return_id": "no-es-un-uuid" }
+
+### 7.4 ListOrderReturns → OK, con todas las devoluciones del pedido nuevo
+GRPC localhost:9090/shop.returns.v1.ReturnQueryService/ListOrderReturns
+
+{ "order_id": "{{order}}" }
