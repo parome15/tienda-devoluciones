@@ -19,5 +19,33 @@
             <groupId>com.shop</groupId>
             <artifactId>returns-application</artifactId>
         </dependency>
+        <!-- API de Spring Cloud Stream: la función reactiva del consumidor y StreamBridge para la
+             DLQ. El binder de Kafka (lo que habla con el broker) va en returns-boot. -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream</artifactId>
+        </dependency>
+        <!-- Solo por dos clases de soporte: KafkaHeaders (las cabeceras con la clave del mensaje) y
+             KafkaNull (el payload con el que el binder entrega un tombstone) -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+        <!-- Jackson 3 (el de Spring Boot 4): el consumidor convierte el JSON él mismo -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- @ConfigurationProperties de orders.consumer.* -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot</artifactId>
+        </dependency>
+        <!-- Lombok solo se usa al compilar (@Slf4j, el logger del consumidor) -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 </project>

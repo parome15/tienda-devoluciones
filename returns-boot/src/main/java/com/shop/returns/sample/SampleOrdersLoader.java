@@ -1,5 +1,7 @@
 package com.shop.returns.sample;
 
+import com.shop.returns.application.order.RecordDeliveredOrderCommand;
+import com.shop.returns.application.order.RecordDeliveredOrderCommandHandler;
 import com.shop.returns.domain.model.Money;
 import com.shop.returns.domain.model.Order;
 import com.shop.returns.domain.model.OrderId;
@@ -7,7 +9,6 @@ import com.shop.returns.domain.model.OrderLine;
 import com.shop.returns.domain.model.OrderStatus;
 import com.shop.returns.domain.model.PaymentMethod;
 import com.shop.returns.domain.model.ProductId;
-import com.shop.returns.domain.port.OrderRepositoryPort;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,8 +39,17 @@ import reactor.core.publisher.Mono;
  * la carga ocurre en segundo plano, ya con el servidor arrancado, y si falla se registra el error
  * (la aplicación sigue funcionando, solo que sin datos de ejemplo).
  *
- * <p>La carga es un <i>upsert</i>: si el pedido ya existe se reutiliza su versión para
- * sobrescribirlo, así se puede arrancar varias veces sin errores de clave duplicada.
+ * <p>Los guarda con el mismo caso de uso que los pedidos que llegan por Kafka
+ * ({@link RecordDeliveredOrderCommandHandler}), así solo hay una forma de guardar pedidos: si el
+ * pedido no existe se crea; si existe igual no se toca, y si existe distinto (por ejemplo, con
+ * las fechas de otro día) se sobrescribe con su versión. Por eso se puede arrancar varias veces
+ * sin errores de clave duplicada. El número que se registra son los pedidos <b>procesados</b>,
+ * se hayan guardado o no.
+ *
+ * <p><b>Ojo con {@code order-1003}:</b> no está entregado, y aun así se guarda con
+ * {@link RecordDeliveredOrderCommandHandler}. Es a propósito: ahora es el único camino para guardar
+ * pedidos, y el handler no comprueba el estado (guarda el pedido tal y como le llega). Los pedidos
+ * de Kafka siempre llegan entregados porque los crea así {@code OrderDeliveredMapper}.
  */
 @Slf4j
 @Component
@@ -47,7 +57,7 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class SampleOrdersLoader {
 
-    private final OrderRepositoryPort orderRepository;
+    private final RecordDeliveredOrderCommandHandler recordDeliveredOrder;
     private final Clock clock;
 
     @EventListener(ApplicationReadyEvent.class)
@@ -60,15 +70,9 @@ public class SampleOrdersLoader {
     /** La cadena completa de carga, sin suscribirse (así se puede probar con StepVerifier). */
     Mono<Long> load() {
         return Flux.defer(() -> Flux.fromIterable(sampleOrders(clock.instant())))
-                .concatMap(this::upsert)
+                .concatMap(order -> recordDeliveredOrder.handle(new RecordDeliveredOrderCommand(order))
+                        .thenReturn(order))
                 .count();
-    }
-
-    private Mono<Order> upsert(Order order) {
-        return orderRepository.findById(order.id())
-                .map(existing -> order.withVersion(existing.version()))
-                .defaultIfEmpty(order)
-                .flatMap(orderRepository::save);
     }
 
     static List<Order> sampleOrders(Instant now) {

@@ -205,3 +205,48 @@ Un hecho `suspected` o `unproven` nunca se usa como si fuera `confirmed`.
   - B9. `KafkaDownIT` no comprueba que el `log.error` lleve el id de la devolución (sí lo hace el unitario del listener).
   - B10. Sin test de un documento `REFUNDED` sin `refund` o con un `refund.method` desconocido.
 - **Cierre:** nota `docs/aprendizaje/03-reembolso.md` con 5 preguntas de repaso. Commit, fusión en `main` y push: pendientes de la decisión de Pau.
+
+## Etapa 4 · Consumidor `OrderDelivered`
+
+| Hecho | Estado | Evidencia |
+|---|---|---|
+| Spec `docs/specs/2026-12-27-etapa-4-consumidor-order-delivered.md` aprobada | confirmed | Pau, en el chat: "Apruebo la spec" (2026-12-27) |
+| D1: consumidor reactivo, sin `.block()`, reintentos y DLQ a mano | confirmed | Pau, en el chat: "B: reactivo" |
+| Con funciones reactivas el binder 5.1.1 no aplica sus reintentos ni su DLQ, y el offset se confirma al entrar el mensaje en el Flux (at-most-once ante una caída) | confirmed | `implementer`, con `javap -c -p` sobre los jars 5.1.1: `FunctionConfiguration$FunctionToDestinationBinder`, `IntegrationReactiveUtils.adaptSubscribableChannelToPublisher` y `KafkaMessageChannelBinder.createConsumerEndpointCaptureHelper` |
+| Si un error llega al Flux principal, el binder solo lo registra y el consumidor deja de leer | confirmed | Mismo bytecode: `doOnError(log)` + `subscribe()`, sin volver a suscribirse |
+| Código de producción compila y los unitarios siguen en verde | confirmed | Orquestador: `.\mvnw.cmd -q test` → EXIT=0, surefire 450/0/0/0; `grep` de `.block(`/`toFuture`/`join()` en `src`: ninguno |
+| Un tombstone no termina el Flux: el mensaje válido siguiente se procesa | confirmed | `tester`: `OrderDeliveredConsumerIT` (tombstone + válido) en verde |
+| **Fallo:** un tombstone se reintenta como temporal (`ClassCastException` con `KafkaNull`) y se pierde sin llegar a la DLQ | confirmed | `tester`: IT con binder real; log `motivo RETRIES_EXHAUSTED, error java.lang.ClassCastException` y después `Error inesperado`. Va al `implementer` |
+| Tests del `tester`, vuelta 1 | confirmed | Orquestador, sumando `target/*-reports/*.txt` (23:00–23:02): surefire 581/0/0/0, failsafe 150/0/0/0 |
+| El `tester` no dejó cambios en `src/main` | confirmed | Orquestador: `cmp` de los 7 ficheros de producción contra la copia previa: iguales; `grep` de restos de mutaciones: ninguno |
+| Mutaciones M1–M6 vistas fallar (O2, inválido sin reintentos, Flux vivo, recorte a ms, cabeceras DLQ, temporales) | confirmed | `tester`, logs `scratchpad/M*.log`; M3 hace fallar 7/8 IT de errores porque el consumidor deja de leer |
+| `deliveredAt` con microsegundos rompe la idempotencia (MongoDB guarda milisegundos) | confirmed (corregido) | Pau: "Sí, recorta". `tester`: IT `the_same_message_with_microseconds_twice_keeps_the_same_version_and_milliseconds` en verde; mutación M4 lo hace fallar |
+| Corrección del tombstone: cualquier payload que no sea `byte[]` es inválido y va a la DLQ sin reintentos; un tombstone sale como tombstone | confirmed | `implementer` (solo `OrderDeliveredConsumer.java`; `find src/test -newer`: vacío). `tester`: IT lee la DLQ real, valor null, 1 mensaje, `INVALID_MESSAGE`; mutación T1 (cast antiguo) hace fallar 3 unitarios y 1 IT |
+| Tests tras la vuelta 1 | confirmed | Orquestador, sumando los informes (23:10–23:12): surefire 584/0/0/0, failsafe 151/0/0/0; `cmp` de los 7 ficheros de producción contra `backup2`: iguales |
+| `reviewer`, vuelta 1: CAMBIOS NECESARIOS (0 ALTA, 2 MEDIA, 13 BAJA) | confirmed | Informe del `reviewer`. MEDIA 1: límites no pedidos en mapper, propiedades y Jackson. MEDIA 2: categorías con mayúsculas se saltan R4 (pendiente de la etapa 1, `ReturnPolicy.java:23`, comprobado por el orquestador) |
+| Decisiones de Pau sobre la revisión | confirmed | Pau, en el chat: quitar todos los límites no pedidos, incluidos los dígitos del importe y el JSON estricto, aun avisado del riesgo de memoria con `1E999999999` y del truncado de `1.5` (spec §8, límites conocidos); normalizar la categoría en el mapper; arreglar en esta vuelta robustez y logs, IT sin contextos zombis, timeout por intento, y comentarios y tests de logs |
+| Vuelta 2 del `implementer`: límites quitados, categoría en mayúsculas, `attempt-timeout`, `Mono.defer`, logs sin datos | confirmed | `find src/test -newer`: vacío; `grep` de `toUpperCase(Locale.ROOT)`, `.timeout(`, `Mono.defer` |
+| Vuelta 2 del `tester` | confirmed | Orquestador, sumando los informes (23:59–00:01): surefire 615/0/0/0, failsafe 156/0/0/0; `cmp` de 9 ficheros de producción contra `backup3`: iguales; mutaciones U1, U2, T2, D1, L1 y L2 vistas fallar |
+| Contextos zombis eliminados: solo los IT del consumidor lo arrancan | confirmed | `tester`, logs de `verify`: suscripciones a `orders.delivered` 10 → 1; miembros del grupo `returns-service` 9 → 1 |
+| Basura detrás del JSON se rechaza con la configuración de Spring | confirmed | `tester`: IT con el `JsonMapper` del contexto → DLQ `INVALID_MESSAGE`, `MismatchedInputException`. Spec §8 corregida |
+| Un importe de más de 34 cifras pasa el mapper, falla al guardar (`Decimal128`) y se reintenta como temporal hasta la DLQ con `RETRIES_EXHAUSTED` | confirmed | `tester`, IT exploratorio con 39 dígitos: 3 `save`, `ConversionFailedException`. Pau: "Lo que tu creas que es mejor" → límite conocido (spec §8), sin cambio de código |
+| IT del límite de 34 cifras (3 `save`, DLQ `RETRIES_EXHAUSTED`, el siguiente se procesa) | confirmed | `tester`: mutación (rechazar >34 cifras) hace fallar el test nuevo (`expected: 3 but was: 0`). Orquestador: surefire 615/0/0/0, failsafe 157/0/0/0; `cmp` contra `backup3`: iguales |
+| `reviewer`, vuelta 2: **APROBADO** (0 ALTA, 0 MEDIA, 4 BAJA) | confirmed | Informe del `reviewer`: MEDIA 1–2 y BAJA 3–15 de la vuelta 1 resueltos (BAJA 8 queda para la prueba a mano); `auto-startup` apagado solo en los IT |
+
+### Revisión del `reviewer` (etapa 4): pendientes BAJA
+
+- B1. Una categoría con espacios (`" hygiene "`) se sigue saltando R4: el mapper no hace `strip()`. Cambiaría la spec: lo decide Pau.
+- B2. El límite de §8 de los importes enormes contaba solo "sin memoria": se ha reescrito en la spec con la consecuencia real (un `OutOfMemoryError` puede parar el consumidor en silencio).
+- B3. Un timeout en el último intento puede mandar a la DLQ un pedido que sí se guardó; reprocesarlo es inofensivo (O2). Va a la nota 04.
+- B4. `RecordDeliveredOrderCommandHandlerLogTest` desengancha el appender sin `stop()`; solo higiene.
+
+| Hecho (cierre de la etapa 4) | Estado | Evidencia |
+|---|---|---|
+| `clean verify` final en verde | confirmed | Orquestador: `.\mvnw.cmd -q clean verify` → EXIT=0; informes 08:38–08:40: surefire 615/0/0/0, failsafe 157/0/0/0 |
+| Prueba a mano, perfil `local`: pedido por Kafka, idempotencia, recorte de fecha y mayúsculas | confirmed | `order-2001` enviado 2 veces con `kafka-console-producer.sh`: un solo "Pedido order-2001 registrado"; en MongoDB `version: 0`, `deliveredAt` `...30.123Z`, categorías `FOOTWEAR`/`HYGIENE` |
+| Prueba a mano: inválidos a la DLQ | confirmed | `kafka-console-consumer.sh` sobre `orders.delivered.dlq`: `order-2002` (sin líneas, `IllegalArgumentException`) y `order-2003` (no JSON, `StreamReadException`), los dos `INVALID_MESSAGE` y con el cuerpo original |
+| Prueba a mano: R4 con un pedido de Kafka | confirmed | `POST /returns` del jabón → 422 `EXCLUDED_CATEGORY`; de las zapatillas → 201 |
+| Prueba a mano: el consumidor se conecta cuando Kafka vuelve (BAJA 8 de la vuelta 1) | confirmed | `docker compose stop kafka` 15 s: `GET /orders/order-2001/returns` → 200; `start`: log `partitions assigned: [orders.delivered-0]`, y `order-2004` publicado después queda guardado (`version: 0`) |
+| Al arrancar en `local`, los pedidos de ejemplo 1001, 1002 y 1004 dan el `log.warn` de O3 | confirmed | Log de arranque: su `deliveredAt` es "ahora − N días", así que cambia en cada arranque. Es lo esperado (se sobrescriben), no un fallo |
+| App y contenedores parados al terminar | confirmed | `Stop-Process` del PID 50788 (8080 libre) y `docker compose stop` |
+| Nota `docs/aprendizaje/04-consumidor-order-delivered.md` con 5 preguntas | confirmed | Escrita por el orquestador |

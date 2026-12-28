@@ -6,6 +6,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.times;
 
+import com.shop.returns.application.order.RecordDeliveredOrderCommandHandler;
 import com.shop.returns.domain.model.Order;
 import com.shop.returns.domain.model.OrderId;
 import com.shop.returns.domain.model.OrderStatus;
@@ -44,7 +45,8 @@ class SampleOrdersLoaderTest {
 
     @BeforeEach
     void setUp() {
-        loader = new SampleOrdersLoader(orderRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+        loader = new SampleOrdersLoader(
+                new RecordDeliveredOrderCommandHandler(orderRepository), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private void givenSaveReturnsWhatItReceives() {

@@ -35,9 +35,20 @@ public abstract class KafkaContainerSupport {
         KAFKA.start();
     }
 
+    /** Propiedad que pone a {@code true} un IT que sí quiere el consumidor de {@code orders.delivered}. */
+    static final String ORDER_CONSUMER_ENABLED = "it.order-consumer.enabled";
+
     @DynamicPropertySource
     static void kafkaProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        // Sin contextos zombis: Spring guarda en caché los contextos de cada clase de IT y siguen
+        // vivos hasta el final. Si todos arrancaran el consumidor de orders.delivered (grupo
+        // returns-service), Kafka repartiría los mensajes de los IT del consumidor entre contextos
+        // de otras clases, con su MongoDB ya parado. Por eso, por defecto, el binding se crea pero
+        // no se arranca. Los IT del consumidor lo activan con it.order-consumer.enabled=true.
+        // (Con un placeholder porque @DynamicPropertySource manda sobre las properties del test.)
+        registry.add("spring.cloud.stream.bindings.orderDelivered-in-0.consumer.auto-startup",
+                () -> "${" + ORDER_CONSUMER_ENABLED + ":false}");
     }
 
     /**

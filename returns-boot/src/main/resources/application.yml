@@ -14,16 +14,45 @@ spring:
     # docker-compose. El binder de Spring Cloud Stream toma de aquí la dirección del broker.
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
   cloud:
+    function:
+      # Las funciones que Spring Cloud Stream conecta a Kafka. orderDelivered es el bean
+      # OrderDeliveredConsumer (returns-api-async); su binding de entrada es orderDelivered-in-0.
+      # Los bindings de salida que usa StreamBridge (returnEvents, orderDeliveredDlq) no son
+      # funciones: se crean al primer envío y no hace falta nombrarlos aquí.
+      definition: orderDelivered
     stream:
-      # Si no se puede crear el binding de salida (por ejemplo, Kafka caído al primer envío), Spring
-      # Cloud Stream lo vuelve a intentar cada tantos segundos (por defecto 30). Con 5, en cuanto
-      # Kafka vuelve los eventos siguientes salen enseguida.
+      # Si no se puede crear un binding, Spring Cloud Stream lo vuelve a intentar cada tantos
+      # segundos (por defecto 30). Vale para los dos lados:
+      # - los de salida (returnEvents, orderDeliveredDlq), si Kafka está caído al primer envío;
+      # - el de entrada (orderDelivered-in-0), si Kafka está caído al arrancar: la aplicación
+      #   arranca igual (la API REST funciona) y el consumidor se conecta cuando Kafka vuelve.
+      # Con 5, en cuanto Kafka vuelve los eventos salen y los pedidos se leen enseguida.
       binding-retry-interval: 5
       bindings:
         # Binding de salida que usa ReturnEventKafkaListener con StreamBridge
         returnEvents:
           destination: returns.events
           content-type: application/json
+        # Binding de entrada de la función orderDelivered: los pedidos entregados que anuncia el
+        # servicio de pedidos.
+        orderDelivered-in-0:
+          destination: orders.delivered
+          # Grupo de consumidores: si arrancan varias instancias, cada mensaje lo procesa solo una,
+          # y el offset se guarda en Kafka para seguir donde se quedó al reiniciar.
+          group: returns-service
+          # Llegan bytes tal cual: el consumidor convierte el JSON él mismo, así un JSON corrupto
+          # falla en ese mensaje y no en la conversión del binder.
+          content-type: application/octet-stream
+          consumer:
+            # Sin reintentos del binder: con una función reactiva no servirían (el binder da el
+            # mensaje por entregado en cuanto entra en el Flux). Se reintenta a mano, con
+            # orders.consumer.*.
+            max-attempts: 1
+        # Binding de salida que usa OrderDeliveredConsumer con StreamBridge para la DLQ: los
+        # mensajes que no se han podido procesar, con el cuerpo original.
+        orderDeliveredDlq:
+          destination: orders.delivered.dlq
+          content-type: application/octet-stream
       kafka:
         binder:
           # El binder usa un AdminClient para comprobar o crear el topic la primera vez que envía.
@@ -45,6 +74,12 @@ spring:
               # Espera la confirmación de Kafka: si el envío falla, el listener lo ve y lo
               # registra con log.error (si no, el fallo quedaría en un hilo del productor).
               sync: true
+          orderDeliveredDlq:
+            producer:
+              # Igual que returnEvents: espera la confirmación, así un fallo al enviar a la DLQ se
+              # ve y se registra con log.error. Los timeouts acotados de producer-properties
+              # (arriba) valen para todos los productores del binder, también este.
+              sync: true
 
 server:
   # Se puede cambiar con la variable de entorno SERVER_PORT si el 8080 está ocupado
@@ -62,6 +97,21 @@ returns:
   excluded-categories:
     - HYGIENE
     - DIGITAL
+
+# Reintentos a mano del consumidor de orders.delivered (solo para errores temporales, como
+# MongoDB caído un momento). Se validan al arrancar: nada de ceros, negativos ni vacíos.
+# Sin topes por arriba: lo que tarde un mensaje en el peor caso (intentos × attempt-timeout, más
+# las esperas) tiene que quedar lejos de max.poll.interval.ms de Kafka (5 min); si no, Kafka da el
+# consumidor por muerto y reparte sus particiones. Con estos valores son unos 32 s.
+orders:
+  consumer:
+    # Intentos en total por mensaje, contando el primero
+    max-attempts: 3
+    # Espera antes del primer reintento; cada reintento espera el doble
+    initial-backoff: 500ms
+    # Tiempo máximo de cada intento: si MongoDB se cuelga, el intento falla (error temporal, se
+    # reintenta) en vez de parar la partición para siempre
+    attempt-timeout: 10s
 
 # Cliente del proveedor de pagos. Se valida al arrancar: nada de valores cero o negativos.
 payments:
