@@ -29,10 +29,14 @@ spring:
       # Con 5, en cuanto Kafka vuelve los eventos salen y los pedidos se leen enseguida.
       binding-retry-interval: 5
       bindings:
-        # Binding de salida que usa ReturnEventKafkaListener con StreamBridge
+        # Binding de salida que usa ReturnEventKafkaListener con StreamBridge. Desde la etapa 5 el
+        # valor va en Avro: con codificación nativa el binder no convierte el mensaje y lo escribe
+        # el KafkaAvroSerializer de Confluent (value.serializer, más abajo en kafka.bindings).
+        # La clave sigue en bytes (el id de la devolución), con el ByteArraySerializer del binder.
         returnEvents:
           destination: returns.events
-          content-type: application/json
+          producer:
+            use-native-encoding: true
         # Binding de entrada de la función orderDelivered: los pedidos entregados que anuncia el
         # servicio de pedidos.
         orderDelivered-in-0:
@@ -74,12 +78,38 @@ spring:
               # Espera la confirmación de Kafka: si el envío falla, el listener lo ve y lo
               # registra con log.error (si no, el fallo quedaría en un hilo del productor).
               sync: true
+              # Solo para este productor (la DLQ sigue en bytes tal cual).
+              configuration:
+                # Avro con el formato de Confluent: byte mágico, id del esquema en el registro y datos
+                "[value.serializer]": io.confluent.kafka.serializers.KafkaAvroSerializer
+                # Dónde está el schema registry; por defecto, el de docker-compose. Sin credenciales.
+                "[schema.registry.url]": ${SCHEMA_REGISTRY_URL:http://localhost:8081}
+                # La aplicación registra el esquema al primer envío (subject returns.events-value).
+                # En producción se suele poner a false y registrarlo desde CI (límite conocido).
+                "[auto.register.schemas]": true
+                # Un registro caído no deja colgado el envío más que un Kafka caído (unos 3 s):
+                # 1 s para conectar, 2 s para la respuesta y sin reintentos del cliente del
+                # registro (por defecto serían 60 s cada uno y 3 reintentos). Si ya tiene el id del
+                # esquema en caché, ni siquiera llama al registro.
+                "[http.connect.timeout.ms]": 1000
+                "[http.read.timeout.ms]": 2000
+                "[max.retries]": 0
           orderDeliveredDlq:
             producer:
               # Igual que returnEvents: espera la confirmación, así un fallo al enviar a la DLQ se
               # ve y se registra con log.error. Los timeouts acotados de producer-properties
               # (arriba) valen para todos los productores del binder, también este.
               sync: true
+
+  grpc:
+    server:
+      # Servidor gRPC (etapa 5), con Netty y en su propio puerto, al lado del de WebFlux (8080).
+      # Se puede cambiar con la variable de entorno GRPC_PORT si el 9090 está ocupado.
+      port: ${GRPC_PORT:9090}
+      # Reflection deja a grpcurl descubrir los servicios sin tener el .proto: solo en el perfil
+      # local (application-local.yml), no en producción.
+      reflection:
+        enabled: false
 
 server:
   # Se puede cambiar con la variable de entorno SERVER_PORT si el 8080 está ocupado

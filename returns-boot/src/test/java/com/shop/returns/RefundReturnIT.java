@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
@@ -157,7 +158,7 @@ class RefundReturnIT extends KafkaContainerSupport {
     private static List<Map<String, Object>> refundedEvents(String returnId, int atLeast) {
         return returnEventsWithKey(returnId, atLeast, Duration.ofSeconds(15)).stream()
                 .map(ConsumerRecord::value)
-                .map(RefundReturnIT::json)
+                .map(KafkaContainerSupport::fields)
                 .filter(message -> "ReturnRefunded".equals(message.get("eventType")))
                 .toList();
     }
@@ -213,7 +214,7 @@ class RefundReturnIT extends KafkaContainerSupport {
         });
     }
 
-    /** §5.2: el ReturnRefunded llega a returns.events con la clave = returnId y el JSON de la spec. */
+    /** §5.2: el ReturnRefunded llega a returns.events con la clave = returnId y los campos de la spec (en Avro desde la etapa 5). */
     @Test
     void card_refund_publishes_return_refunded_to_kafka_with_the_return_id_as_key() {
         String orderId = givenOrderPaidWith(PaymentMethod.CARD);
@@ -222,10 +223,10 @@ class RefundReturnIT extends KafkaContainerSupport {
 
         refund(returnId).expectStatus().isOk();
 
-        List<ConsumerRecord<String, String>> records = returnEventsWithKey(returnId, 1, Duration.ofSeconds(15));
+        List<ConsumerRecord<String, GenericRecord>> records = returnEventsWithKey(returnId, 1, Duration.ofSeconds(15));
         assertThat(records).singleElement().satisfies(kafkaRecord -> {
             assertThat(kafkaRecord.key()).isEqualTo(returnId);
-            Map<String, Object> message = json(kafkaRecord.value());
+            Map<String, Object> message = fields(kafkaRecord.value());
             assertThat(message).containsOnlyKeys("eventType", "returnId", "orderId", "refundAmount", "currency",
                     "paymentMethod", "refundReference", "occurredAt");
             assertThat(message)

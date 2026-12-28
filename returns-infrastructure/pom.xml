@@ -74,6 +74,17 @@
             <groupId>org.springframework.kafka</groupId>
             <artifactId>spring-kafka</artifactId>
         </dependency>
+        <!-- Etapa 5: los eventos de returns.events van en Avro. avro tiene las clases base del
+             record generado; kafka-avro-serializer es el KafkaAvroSerializer de Confluent, que el
+             binder usa como value.serializer (application.yml) y que registra el esquema. -->
+        <dependency>
+            <groupId>org.apache.avro</groupId>
+            <artifactId>avro</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.confluent</groupId>
+            <artifactId>kafka-avro-serializer</artifactId>
+        </dependency>
         <!-- Lombok solo se usa al compilar (@RequiredArgsConstructor, @Slf4j) -->
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -81,4 +92,31 @@
             <scope>provided</scope>
         </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Contract-first, igual que el OpenAPI: src/main/avro/return-event.avsc es la fuente de
+                 verdad del mensaje de returns.events. En cada compilación se genera la clase Java
+                 (un SpecificRecord) en target/generated-sources/avro. -->
+            <plugin>
+                <groupId>org.apache.avro</groupId>
+                <artifactId>avro-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>generate-return-event</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>schema</goal>
+                        </goals>
+                        <configuration>
+                            <sourceDirectory>${project.basedir}/src/main/avro</sourceDirectory>
+                            <outputDirectory>${project.build.directory}/generated-sources/avro</outputDirectory>
+                            <!-- Los campos de texto como java.lang.String (por defecto serían CharSequence) -->
+                            <stringType>String</stringType>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

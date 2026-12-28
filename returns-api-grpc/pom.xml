@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.shop</groupId>
+        <artifactId>returns-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>returns-api-grpc</artifactId>
+    <name>returns-api-grpc</name>
+    <description>API gRPC de solo lectura: contrato .proto y servicio de consultas.</description>
+
+    <dependencies>
+        <!-- Como returns-api-rest: solo la capa de aplicación (los QueryHandler), nada de infraestructura -->
+        <dependency>
+            <groupId>com.shop</groupId>
+            <artifactId>returns-application</artifactId>
+        </dependency>
+        <!-- Lo que necesita el código que genera protoc: los mensajes (protobuf-java) y la base del
+             servicio y StreamObserver (grpc-stub, grpc-protobuf). Versiones del BOM de Spring Boot. -->
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-stub</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-protobuf</artifactId>
+        </dependency>
+        <!-- Solo por @GrpcService. El servidor (Netty, reflection, health) lo arranca el starter
+             spring-boot-starter-grpc-server, que va en returns-boot. -->
+        <dependency>
+            <groupId>org.springframework.grpc</groupId>
+            <artifactId>spring-grpc-core</artifactId>
+        </dependency>
+        <!-- Lombok solo se usa al compilar (@RequiredArgsConstructor, @Slf4j) -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Contract-first: src/main/proto/returns.proto es la fuente de verdad. En cada
+                 compilación protoc genera los mensajes y el plugin de gRPC la base del servicio
+                 (ReturnQueryServiceGrpc), en target/generated-sources. La versión del plugin la fija
+                 Spring Boot; protoc y protoc-gen-grpc-java van con las versiones de protobuf-java y
+                 grpc-java del mismo BOM, para que el código generado encaje con las librerías. -->
+            <plugin>
+                <groupId>io.github.ascopes</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <configuration>
+                    <protoc>${protobuf-java.version}</protoc>
+                    <plugins>
+                        <plugin kind="binary-maven">
+                            <groupId>io.grpc</groupId>
+                            <artifactId>protoc-gen-grpc-java</artifactId>
+                            <version>${grpc-java.version}</version>
+                            <!-- Sin @javax.annotation.Generated (Java 25 no trae javax.annotation) -->
+                            <options>@generated=omit</options>
+                        </plugin>
+                    </plugins>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -64,6 +64,10 @@ class KafkaDownIT {
     @DynamicPropertySource
     static void unreachableKafka(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", () -> "localhost:" + closedPort());
+        // Etapa 5: el registro también inalcanzable (no se usa: el productor falla antes, al
+        // esperar los metadatos), y el servidor gRPC en un puerto libre, no en el 9090.
+        registry.add("SCHEMA_REGISTRY_URL", () -> "http://localhost:" + closedPort());
+        registry.add("spring.grpc.server.port", () -> "0");
     }
 
     private static int closedPort() {

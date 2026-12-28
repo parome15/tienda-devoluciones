@@ -1,0 +1,87 @@
+// Contrato gRPC de consulta de devoluciones (etapa 5). Es la fuente de verdad: el código Java lo
+// genera protobuf-maven-plugin al compilar, igual que openapi-generator con returns-api.yaml.
+//
+// Solo lectura: solicitar, aprobar, rechazar y reembolsar siguen solo por REST.
+// Los campos que no aplican quedan vacíos (texto vacío, o el mensaje sin poner: has_refund()).
+syntax = "proto3";
+
+package shop.returns.v1;
+
+option java_multiple_files = true;
+option java_package = "com.shop.returns.api.grpc.generated";
+option java_outer_classname = "ReturnsProto";
+
+service ReturnQueryService {
+  // Una devolución por su id. NOT_FOUND si no existe; INVALID_ARGUMENT si el id no es un UUID.
+  rpc GetReturn (GetReturnRequest) returns (ReturnResponse);
+  // Las devoluciones de un pedido (lista vacía si no tiene). INVALID_ARGUMENT si el id está vacío.
+  rpc ListOrderReturns (ListOrderReturnsRequest) returns (ListOrderReturnsResponse);
+}
+
+message GetReturnRequest {
+  string return_id = 1;
+}
+
+message ListOrderReturnsRequest {
+  string order_id = 1;
+}
+
+message ListOrderReturnsResponse {
+  repeated ReturnResponse returns = 1;
+}
+
+// Los mismos datos que GET /returns/{id}.
+message ReturnResponse {
+  string id = 1;
+  string order_id = 2;
+  ReturnStatusCode status = 3;
+  repeated ReturnLineResponse lines = 4;
+  // Importe a reembolsar como texto ("59.90"), para no perder precisión, y su moneda ("EUR")
+  string refund_amount = 5;
+  string currency = 6;
+  // Vacío si no está rechazada
+  string rejection_reason = 7;
+  // Sin poner si no está reembolsada
+  RefundResponse refund = 8;
+  // ISO-8601 en UTC ("2026-12-27T10:15:30Z")
+  string requested_at = 9;
+}
+
+message ReturnLineResponse {
+  string product_id = 1;
+  int32 quantity = 2;
+  ReturnReasonCode reason = 3;
+}
+
+message RefundResponse {
+  PaymentMethodCode method = 1;
+  string reference = 2;
+  // ISO-8601 en UTC
+  string refunded_at = 3;
+}
+
+// En proto3 el primer valor de un enum (el 0) es el que se lee si no viene nada:
+// por convención es *_UNSPECIFIED y el servidor no lo envía nunca.
+enum ReturnStatusCode {
+  RETURN_STATUS_UNSPECIFIED = 0;
+  RETURN_STATUS_REQUESTED = 1;
+  RETURN_STATUS_APPROVED = 2;
+  RETURN_STATUS_REJECTED = 3;
+  RETURN_STATUS_REFUNDED = 4;
+}
+
+enum ReturnReasonCode {
+  RETURN_REASON_UNSPECIFIED = 0;
+  RETURN_REASON_DAMAGED = 1;
+  RETURN_REASON_WRONG_ITEM = 2;
+  RETURN_REASON_NOT_AS_DESCRIBED = 3;
+  RETURN_REASON_NO_LONGER_NEEDED = 4;
+  RETURN_REASON_OTHER = 5;
+}
+
+enum PaymentMethodCode {
+  PAYMENT_METHOD_UNSPECIFIED = 0;
+  PAYMENT_METHOD_CARD = 1;
+  PAYMENT_METHOD_GIFT_CARD = 2;
+  PAYMENT_METHOD_WALLET = 3;
+}

@@ -36,6 +36,10 @@
             <groupId>com.shop</groupId>
             <artifactId>returns-api-async</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.shop</groupId>
+            <artifactId>returns-api-grpc</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -49,6 +53,12 @@
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-stream-binder-kafka</artifactId>
+        </dependency>
+        <!-- Servidor gRPC (etapa 5): Netty en su propio puerto (spring.grpc.server.port), al lado
+             del de WebFlux. Registra los @GrpcService de returns-api-grpc y trae reflection y health. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-grpc-server</artifactId>
         </dependency>
         <!-- Lombok solo se usa al compilar (@RequiredArgsConstructor, @Slf4j) -->
         <dependency>

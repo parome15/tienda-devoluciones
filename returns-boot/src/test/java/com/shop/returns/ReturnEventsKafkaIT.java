@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,11 +27,11 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mongodb.MongoDBContainer;
 import reactor.test.StepVerifier;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Spec §5.2 y §8: los eventos de solicitar, aprobar y rechazar (etapas 1 y 2) también llegan a
- * {@code returns.events}, con la clave = id de la devolución, en orden y con el JSON de la spec.
+ * {@code returns.events}, con la clave = id de la devolución, en orden y con los campos de la spec.
+ * Desde la etapa 5 se leen en Avro con {@code KafkaAvroDeserializer} (ver {@link KafkaContainerSupport}).
  * La hora está fijada ({@link RequestReturnIT.FixedClockConfiguration}) para comprobar {@code occurredAt}.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -41,7 +42,6 @@ class ReturnEventsKafkaIT extends KafkaContainerSupport {
 
     private static final ProductId TSHIRT = new ProductId("sku-tshirt-m");
     private static final String OCCURRED_AT = RequestReturnIT.NOW.toString();
-    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Container
     @ServiceConnection
@@ -70,9 +70,9 @@ class ReturnEventsKafkaIT extends KafkaContainerSupport {
                 .substring("/returns/".length());
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> json(ConsumerRecord<String, String> kafkaRecord) {
-        return JSON.readValue(kafkaRecord.value(), Map.class);
+    /** Los campos que no son null del evento Avro (lo mismo que escribía el JSON de las etapas 3 y 4). */
+    private static Map<String, Object> json(ConsumerRecord<String, GenericRecord> kafkaRecord) {
+        return fields(kafkaRecord.value());
     }
 
     @Test
@@ -99,7 +99,7 @@ class ReturnEventsKafkaIT extends KafkaContainerSupport {
 
         client.post().uri("/returns/{id}/approve", returnId).exchange().expectStatus().isOk();
 
-        List<ConsumerRecord<String, String>> records = returnEventsWithKey(returnId, 2, Duration.ofSeconds(15));
+        List<ConsumerRecord<String, GenericRecord>> records = returnEventsWithKey(returnId, 2, Duration.ofSeconds(15));
         assertThat(records).extracting(kafkaRecord -> json(kafkaRecord).get("eventType"))
                 .containsExactly("ReturnRequested", "ReturnApproved");
         assertThat(records).extracting(ConsumerRecord::key).containsOnly(returnId);
@@ -123,7 +123,7 @@ class ReturnEventsKafkaIT extends KafkaContainerSupport {
                 .bodyValue("{ \"reason\": \"  Producto usado  \" }").exchange()
                 .expectStatus().isOk();
 
-        List<ConsumerRecord<String, String>> records = returnEventsWithKey(returnId, 2, Duration.ofSeconds(15));
+        List<ConsumerRecord<String, GenericRecord>> records = returnEventsWithKey(returnId, 2, Duration.ofSeconds(15));
         assertThat(records).hasSize(2);
         assertThat(json(records.get(1))).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "eventType", "ReturnRejected",

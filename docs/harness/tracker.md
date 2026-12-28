@@ -250,3 +250,50 @@ Un hecho `suspected` o `unproven` nunca se usa como si fuera `confirmed`.
 | Al arrancar en `local`, los pedidos de ejemplo 1001, 1002 y 1004 dan el `log.warn` de O3 | confirmed | Log de arranque: su `deliveredAt` es "ahora − N días", así que cambia en cada arranque. Es lo esperado (se sobrescriben), no un fallo |
 | App y contenedores parados al terminar | confirmed | `Stop-Process` del PID 50788 (8080 libre) y `docker compose stop` |
 | Nota `docs/aprendizaje/04-consumidor-order-delivered.md` con 5 preguntas | confirmed | Escrita por el orquestador |
+
+## Etapa 5 · Avro con *schema registry* y gRPC
+
+| Hecho | Estado | Evidencia |
+|---|---|---|
+| Spec `docs/specs/2026-12-28-etapa-5-avro-grpc.md` aprobada por Pau | confirmed | Pau en esta sesión, el 2026-12-28: «Sí, las tres A» |
+| D1: `returns.events` pasa entero a Avro; `orders.delivered` y su DLQ siguen en JSON | confirmed | Decisión de Pau (D1 = A) |
+| D2: Confluent Schema Registry, con el repositorio de Confluent en el POM | confirmed | Decisión de Pau (D2 = A) |
+| D3: gRPC solo de consulta, `GetReturn` y `ListOrderReturns`, en el módulo nuevo `returns-api-grpc` | confirmed | Decisión de Pau (D3 = A) |
+| Avro, `kafka-avro-serializer` y Spring gRPC tienen versiones compatibles con Spring Boot 4.2.1 y Kafka 4.x | unproven | Lo comprueba el `implementer` antes de escribir código |
+| Versiones: avro 1.12.2, kafka-avro-serializer 8.4.1 (imagen cp-schema-registry 8.4.1), Spring gRPC 1.1.2 y grpc-java 1.84.1 ya gestionados por Boot 4.2.1; kafka-clients 4.4.0 | confirmed | `implementer`: maven-metadata de Central y de packages.confluent.io, `spring-boot-dependencies-4.2.1.pom` y árbol de dependencias de `returns-boot` |
+| Código de producción compila | confirmed | Orquestador: `.\mvnw.cmd -q "-Dmaven.test.skip=true" install` → EXIT=0; `returns-domain` y `returns-application` sin cambios; ningún `.block(`/`toFuture`/`join()` en `src/main` |
+| La propiedad del puerto es `spring.grpc.server.port` (la spec decía `grpc.server.port`) | confirmed | `implementer`: `spring-configuration-metadata.json` de `spring-boot-grpc-server-4.2.1`; spec corregida |
+| REST `GET /orders/{id}/returns` con id en blanco da 200 con lista vacía; gRPC da `INVALID_ARGUMENT` | suspected | Lo dice el `implementer`; la spec decía 400 para REST y se ha corregido. Pendiente de que lo confirme el `tester` |
+| `ReturnEventKafkaListenerTest` deja de compilar (usaba `ReturnEventMessage`) | confirmed | `implementer`: `testCompile` falla en las líneas 71 y 144; lo reescribe el `tester` |
+| La skill `build-and-test` sugiere `SERVER_PORT=8081`, que ahora usa el registro | suspected | Lo dice el `implementer`; pendiente de decidir |
+| Tests de la vuelta 1 del `tester`: 692 unitarios y 185 IT nuevos o adaptados; 9 mutaciones restauradas (`cmp` igual) | confirmed | `tester`; el orquestador comprueba con `cmp` que los 15 ficheros de producción siguen idénticos a la copia `backup5` |
+| **Fallo:** ningún evento llega a `returns.events`. `KafkaAvroSerializer` → `SpecificData.getClass` → `SecurityException: Forbidden ...ReturnEventRecord` (Avro 1.12 solo carga clases de paquetes de confianza) | confirmed | `tester`: `ReturnEventAvroSerializerTest` 3 errores; con `-Dorg.apache.avro.SERIALIZABLE_PACKAGES=...avro` 3/3 en verde y los IT de eventos en verde. `verify` EXIT=1. Vuelve al `implementer` |
+| La spec §7 decía que quitar `returnId` no es compatible con `BACKWARD`: es falso (sí lo es; no lo es con `FORWARD`) | confirmed | `tester`, contra el registro real; spec corregida |
+| Timeouts del cliente del registro sin el prefijo `schema.registry.` funcionan | confirmed | `SchemaRegistryDownIT`: 201 en 2061 ms; con la mutación sin `http.read.timeout.ms`, 60,8 s |
+| REST con id de pedido en blanco da 200 `[]`; gRPC `INVALID_ARGUMENT` | confirmed | `GrpcQueriesIT` |
+| Cancelación del cliente gRPC probada solo en unitarios | unproven | Sin IT con canal real |
+| Arreglo: `ReturnEventAvroMapper` añade al `ClassSecurityValidator` global de Avro un predicado que solo confía en el paquete `...messaging.avro` | confirmed | `implementer`: `.\mvnw.cmd -q -pl returns-infrastructure test` 83/0/0 sin `-DargLine` |
+| `verify` completo con el arreglo | confirmed | Orquestador: `.\mvnw.cmd -q verify` → EXIT=0; informes: surefire 692/0/0/0, failsafe 185/0/0/0 |
+| Al final del `verify` sale «Surefire is going to kill self fork JVM. The exit has elapsed 30 seconds after System.exit(0)»: una JVM de test tarda en cerrarse (¿hilos de gRPC o Kafka?) | suspected | Salida del `verify`; no hace fallar el build |
+| Revisión del `reviewer` (etapa 5), vuelta 1 | confirmed | **APROBADO**, 0 ALTA, 0 MEDIA, 6 BAJA |
+| El aviso «kill self fork JVM» lo causa el cierre lento de los grupos de Netty del driver de MongoDB en los contextos en caché, no gRPC | confirmed | `reviewer`: volcado `returns-boot/target/failsafe-reports/2026-12-28T12-22-50_962-jvmRun1.dump` (`MongoReactiveAutoConfiguration$NettyDriverMongoClientSettingsBuilderCustomizer.destroy`) |
+
+### Revisión del `reviewer` (etapa 5): pendientes BAJA
+
+- **B1.** Ningún test comprueba que una clase de fuera del paquete Avro siga rechazada (una mutación `type -> true` no se detectaría). El validador es global y se activa al cargar `ReturnEventAvroMapper`.
+- **B2.** `ReturnQueryGrpcService`: si `onCompleted` lanzara, el `onError` posterior fallaría y la excepción acabaría en `onErrorDropped`. Muy improbable.
+- **B3.** `ListOrderReturns` usa `collectList()` sin tope: con muchísimas devoluciones se pasaría de los 4 MB por defecto del cliente gRPC (`RESOURCE_EXHAUSTED`). Límite conocido.
+- **B4.** `docker-compose.yml`: si se cambia `SCHEMA_REGISTRY_PORT`, hay que cambiar también `SCHEMA_REGISTRY_URL`; el comentario no lo dice.
+- **B5.** La caché de contextos de Spring en los IT alarga el cierre (aviso de Surefire); se podría limitar con `spring.test.context.cache.maxSize`.
+- **B6.** La skill `build-and-test` sugiere `SERVER_PORT=8081`, que ahora usa el registro.
+| Healthcheck del registro con `curl`: la imagen 8.4.1 no trae `curl`, `wget` ni `nc` (solo `bash`, `python3` y `java`), y el contenedor quedaba `unhealthy` | confirmed | Orquestador: `docker inspect` → exit 127 «curl: command not found»; `command -v` dentro del contenedor |
+| Arreglo XS: healthcheck con `python3` y `urllib` contra `/subjects`; aviso de `SCHEMA_REGISTRY_URL` en la cabecera (B4) | confirmed | `implementer`: `docker compose up -d --wait schema-registry` EXIT=0 y `healthy`; sale 1 con 404 y con puerto cerrado. `reviewer` XS: **APROBADO** (BAJA: `wget`/`nc` sin comprobar → comprobado por el orquestador) |
+| Prueba a mano: pedido `order-5001` por `orders.delivered`; devolución solicitada, aprobada y reembolsada (201, 200, 200) y otra rechazada (200) | confirmed | Orquestador, perfil `local` |
+| El registro tiene el subject `returns.events-value`, versión 1, con compatibilidad `BACKWARD` | confirmed | `curl localhost:8081/subjects`, `/versions` y `/config` |
+| `kafka-avro-console-consumer` lee los 5 eventos en Avro, en orden, con el returnId como clave y los opcionales a `null` | confirmed | Orquestador, desde el contenedor del registro |
+| gRPC en el 9090: `GetReturn` (reembolsada y rechazada), `NOT_FOUND`, `INVALID_ARGUMENT`, `ListOrderReturns` con 2, con 0 y en blanco (`INVALID_ARGUMENT`) | confirmed | Orquestador: cliente Java de prueba con el stub generado (no hay `grpcurl` instalado) |
+| Con el registro parado **después** del primer envío, se sigue publicando: el serializador tiene en caché el id del esquema | confirmed | Orquestador: POST → 201 en 15 ms y el evento aparece en `returns.events` |
+| La *reflection* de gRPC en el perfil `local` se registra, pero no se ha probado con `grpcurl` | unproven | Log: «Registered gRPC service: grpc.reflection.v1.ServerReflection» |
+| Después del `verify` solo ha cambiado `docker-compose.yml` (no lo usan los tests: usan Testcontainers) | confirmed | Orquestador: el `verify` EXIT=0 sigue valiendo para el código |
+| Contenedores parados al terminar la prueba a mano | confirmed | `docker compose stop`; `docker compose ps -a`: los tres `Exited` |
+| Nota `docs/aprendizaje/05-avro-grpc.md` con 5 preguntas de repaso | confirmed | Escrita por el orquestador |

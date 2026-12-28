@@ -1,8 +1,10 @@
-# MongoDB y Kafka para desarrollar en local.
+# MongoDB, Kafka y el schema registry para desarrollar en local.
 #   Arrancar:  docker compose up -d
-#   Estado:    docker compose ps      (los dos deben salir "healthy")
+#   Estado:    docker compose ps      (los tres deben salir "healthy")
 #   Parar:     docker compose down     (añade -v para borrar también los datos)
-# Si un puerto está ocupado, cámbialo con las variables MONGO_PORT o KAFKA_PORT.
+# Si un puerto está ocupado, cámbialo con las variables MONGO_PORT, KAFKA_PORT o SCHEMA_REGISTRY_PORT.
+# Si cambias SCHEMA_REGISTRY_PORT, cambia también SCHEMA_REGISTRY_URL para la aplicación
+# (por ejemplo SCHEMA_REGISTRY_URL=http://localhost:18081); si no, seguirá buscando el registro en el 8081.
 
 services:
   mongodb:
@@ -27,10 +29,14 @@ services:
       # Un solo nodo en modo KRaft: hace de broker y de controller (sin ZooKeeper)
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092}
+      # Dos listeners para clientes: PLAINTEXT (9092) para la aplicación, desde tu ordenador, e
+      # INTERNAL (19092) para otros contenedores de esta red (el schema registry). Cada uno
+      # anuncia la dirección con la que se le encuentra desde su lado.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092},INTERNAL://kafka:19092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -40,6 +46,34 @@ services:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
       interval: 10s
       timeout: 10s
+      retries: 20
+
+  # Confluent Schema Registry (etapa 5): guarda los esquemas Avro de returns.events y rechaza los
+  # cambios incompatibles (compatibilidad BACKWARD por defecto). Guarda los esquemas en el topic
+  # _schemas del Kafka de arriba. Consulta: http://localhost:8081/subjects
+  # Para leer los eventos a mano:
+  #   docker exec -it returns-schema-registry kafka-avro-console-consumer --bootstrap-server kafka:19092 --topic returns.events --from-beginning --property schema.registry.url=http://localhost:8081
+  schema-registry:
+    image: confluentinc/cp-schema-registry:8.4.1   # versión fija, la misma que kafka-avro-serializer
+    container_name: returns-schema-registry
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${SCHEMA_REGISTRY_PORT:-8081}:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:19092
+    healthcheck:
+      # La imagen no trae curl, wget ni nc, pero sí python3. Con urllib hacemos una petición HTTP
+      # de verdad a /subjects (no basta con que el puerto esté abierto): urlopen lanza una excepción
+      # si no conecta, si tarda más de 3 s o si responde 4xx/5xx, y entonces python3 sale con 1.
+      # Lo preferimos a bash con /dev/tcp porque no hay que escribir la petición ni leer a mano la
+      # línea de estado de la respuesta.
+      test: ["CMD", "python3", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8081/subjects', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
       retries: 20
 
 volumes:

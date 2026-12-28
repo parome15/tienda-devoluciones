@@ -20,9 +20,9 @@ import com.shop.returns.domain.model.Money;
 import com.shop.returns.domain.model.OrderId;
 import com.shop.returns.domain.model.PaymentMethod;
 import com.shop.returns.domain.model.ReturnId;
+import com.shop.returns.infrastructure.messaging.avro.ReturnEventRecord;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,11 +34,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.cloud.stream.function.StreamBridge;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.Message;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Spec §5.2: el Observer hacia Kafka. El mensaje de cada evento, la clave (= id de la devolución)
- * y que un fallo al enviar no se propague y quede en el log.
+ * Spec §5.2 (etapa 3) y §2.3 (etapa 5): el Observer hacia Kafka. Envía el record Avro del evento,
+ * con la clave = id de la devolución, y un fallo al enviar no se propaga y queda en el log.
  */
 @ExtendWith(MockitoExtension.class)
 class ReturnEventKafkaListenerTest {
@@ -67,82 +66,24 @@ class ReturnEventKafkaListenerTest {
         logger.detachAppender(logs);
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> json(ReturnEventMessage message) {
-        JsonMapper mapper = JsonMapper.builder().build();
-        return mapper.readValue(mapper.writeValueAsString(message), Map.class);
-    }
-
-    // --- el mensaje de cada evento ---
-
+    /** El mensaje de cada evento lo prueba {@link ReturnEventAvroMapperTest}; aquí, que se envía ese. */
     @Test
-    void return_requested_message_has_only_the_amount() {
-        ReturnEventMessage message = ReturnEventMessage.from(new ReturnRequested(RETURN_ID, ORDER_ID, AMOUNT, AT));
+    void the_payload_is_the_avro_record_of_the_mapper() {
+        given(streamBridge.send(any(), any(Object.class))).willReturn(true);
+        ReturnEvent event = new ReturnApproved(RETURN_ID, ORDER_ID, AMOUNT, AT);
 
-        assertThat(json(message)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "eventType", "ReturnRequested",
-                "returnId", RETURN_ID.toString(),
-                "orderId", "order-1001",
-                "refundAmount", "59.90",
-                "currency", "EUR",
-                "occurredAt", "2026-12-27T10:15:30Z"));
-    }
+        new ReturnEventKafkaListener(streamBridge).on(event);
 
-    @Test
-    void return_approved_message_has_only_the_amount() {
-        ReturnEventMessage message = ReturnEventMessage.from(new ReturnApproved(RETURN_ID, ORDER_ID, AMOUNT, AT));
-
-        assertThat(json(message)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "eventType", "ReturnApproved",
-                "returnId", RETURN_ID.toString(),
-                "orderId", "order-1001",
-                "refundAmount", "59.90",
-                "currency", "EUR",
-                "occurredAt", "2026-12-27T10:15:30Z"));
-    }
-
-    @Test
-    void return_rejected_message_has_the_reason_instead_of_the_refund_fields() {
-        ReturnEventMessage message =
-                ReturnEventMessage.from(new ReturnRejected(RETURN_ID, ORDER_ID, "Producto usado", AT));
-
-        assertThat(json(message)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "eventType", "ReturnRejected",
-                "returnId", RETURN_ID.toString(),
-                "orderId", "order-1001",
-                "rejectionReason", "Producto usado",
-                "occurredAt", "2026-12-27T10:15:30Z"));
-    }
-
-    @Test
-    void return_refunded_message_is_the_one_of_the_spec() {
-        ReturnEventMessage message = ReturnEventMessage.from(
-                new ReturnRefunded(RETURN_ID, ORDER_ID, AMOUNT, PaymentMethod.CARD, "rf_abc", AT));
-
-        assertThat(json(message)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "eventType", "ReturnRefunded",
-                "returnId", RETURN_ID.toString(),
-                "orderId", "order-1001",
-                "refundAmount", "59.90",
-                "currency", "EUR",
-                "paymentMethod", "CARD",
-                "refundReference", "rf_abc",
-                "occurredAt", "2026-12-27T10:15:30Z"));
-    }
-
-    @Test
-    void amount_keeps_two_decimals() {
-        ReturnEventMessage message =
-                ReturnEventMessage.from(new ReturnApproved(RETURN_ID, ORDER_ID, Money.euros("10"), AT));
-
-        assertThat(message.refundAmount()).isEqualTo("10.00");
+        assertThat(sentMessage().getPayload())
+                .isInstanceOf(ReturnEventRecord.class)
+                .isEqualTo(ReturnEventAvroMapper.toRecord(event));
     }
 
     // --- envío ---
 
     @SuppressWarnings("unchecked")
-    private Message<ReturnEventMessage> sentMessage() {
-        ArgumentCaptor<Message<ReturnEventMessage>> captor = ArgumentCaptor.forClass(Message.class);
+    private Message<ReturnEventRecord> sentMessage() {
+        ArgumentCaptor<Message<ReturnEventRecord>> captor = ArgumentCaptor.forClass(Message.class);
         then(streamBridge).should().send(eq(ReturnEventKafkaListener.BINDING), captor.capture());
         return captor.getValue();
     }
@@ -154,11 +95,11 @@ class ReturnEventKafkaListenerTest {
 
         new ReturnEventKafkaListener(streamBridge).on(event);
 
-        Message<ReturnEventMessage> sent = sentMessage();
+        Message<ReturnEventRecord> sent = sentMessage();
         assertThat(ReturnEventKafkaListener.BINDING).isEqualTo("returnEvents");
         assertThat((byte[]) sent.getHeaders().get(KafkaHeaders.KEY))
                 .isEqualTo(RETURN_ID.toString().getBytes(StandardCharsets.UTF_8));
-        assertThat(sent.getPayload()).isEqualTo(ReturnEventMessage.from(event));
+        assertThat(sent.getPayload()).isEqualTo(ReturnEventAvroMapper.toRecord(event));
         assertThat(logs.list).noneMatch(log -> log.getLevel() == Level.ERROR);
     }
 
@@ -171,7 +112,7 @@ class ReturnEventKafkaListenerTest {
         listener.on(new ReturnRejected(RETURN_ID, ORDER_ID, "motivo", AT));
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<Message<ReturnEventMessage>> captor = ArgumentCaptor.forClass(Message.class);
+        ArgumentCaptor<Message<ReturnEventRecord>> captor = ArgumentCaptor.forClass(Message.class);
         then(streamBridge).should(org.mockito.Mockito.times(2)).send(eq("returnEvents"), captor.capture());
         assertThat(captor.getAllValues())
                 .extracting(message -> new String((byte[]) message.getHeaders().get(KafkaHeaders.KEY), StandardCharsets.UTF_8))

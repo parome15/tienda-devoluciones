@@ -1,0 +1,25 @@
+{
+  "type": "record",
+  "name": "ReturnEventRecord",
+  "namespace": "com.shop.returns.infrastructure.messaging.avro",
+  "doc": "Evento de una devolución publicado en returns.events. Contrato con otros servicios: los cambios tienen que ser compatibles (BACKWARD) con la versión registrada.",
+  "fields": [
+    {
+      "name": "eventType",
+      "type": {
+        "type": "enum",
+        "name": "ReturnEventType",
+        "doc": "Qué ha pasado con la devolución.",
+        "symbols": ["ReturnRequested", "ReturnApproved", "ReturnRejected", "ReturnRefunded"]
+      }
+    },
+    {"name": "returnId", "type": "string", "doc": "Id de la devolución (UUID). También es la clave del mensaje."},
+    {"name": "orderId", "type": "string", "doc": "Id del pedido."},
+    {"name": "refundAmount", "type": ["null", "string"], "default": null, "doc": "Importe como texto, por ejemplo \"59.90\". Vacío en ReturnRejected."},
+    {"name": "currency", "type": ["null", "string"], "default": null, "doc": "Moneda ISO 4217, por ejemplo \"EUR\". Vacía en ReturnRejected."},
+    {"name": "paymentMethod", "type": ["null", "string"], "default": null, "doc": "Método por el que se ha reembolsado. Solo en ReturnRefunded."},
+    {"name": "refundReference", "type": ["null", "string"], "default": null, "doc": "Referencia del reembolso. Solo en ReturnRefunded."},
+    {"name": "rejectionReason", "type": ["null", "string"], "default": null, "doc": "Motivo del rechazo. Solo en ReturnRejected."},
+    {"name": "occurredAt", "type": "string", "doc": "Cuándo ha pasado, en ISO-8601 (por ejemplo \"2026-12-27T10:15:30Z\")."}
+  ]
+}

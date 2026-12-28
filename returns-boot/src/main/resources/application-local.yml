@@ -12,3 +12,11 @@ payments:
     failure-mode: NONE
     # Lo que tarda en modo SLOW; tiene que ser más que payments.timeout
     slow-delay: 5s
+
+spring:
+  grpc:
+    server:
+      # Solo en local: grpcurl puede listar y llamar a los servicios sin tener el .proto
+      # (grpcurl -plaintext localhost:9090 list)
+      reflection:
+        enabled: true
